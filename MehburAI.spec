@@ -25,8 +25,8 @@ except Exception:
     pass
 
 # Türkçe ses modeli (~35 MB) pakete girer — internetsiz ilk açılışta da sesli
-# sohbet çalışsın. YALNIZCA data/models paketlenir: data/config.json (API anahtarı,
-# bot token, Telegram ID), *.db (sohbet geçmişi), kamera kareleri ASLA girmez.
+# sohbet çalışsın. YALNIZCA data/models paketlenir: data/config.json (API anahtarı
+# gibi kişisel ayarlar), *.db (sohbet geçmişi), kamera kareleri ASLA girmez.
 model_datas = []
 for base in (os.path.abspath('.'), os.path.join(os.environ.get('APPDATA', ''), 'MehburAI')):
     mdir = os.path.join(base, 'data', 'models', 'vosk-model-small-tr-0.3')

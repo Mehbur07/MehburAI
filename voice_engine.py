@@ -13,7 +13,7 @@ MehburAI - Sesli Sohbet Motoru (Voice Engine)
      mehmet ...) karışıp yanlış tetiklenmeyi azaltmak için.
    • Ardından komutu dinler, MehburAI zeka motoruna verir, yanıtı seslendirir.
 
-2. STT yardımcıları (Telegram sesli mesajları için)
+2. STT yardımcısı
    • `SpeechToText.transcribe_file()` bir ses dosyasını (ogg/opus, mp3, wav…)
      yazıya çevirir.
 
@@ -315,7 +315,7 @@ class VoiceAssistant:
     """
     Mikrofonu sürekli dinler; uyandırma sözcüğünü duyunca komut alır ve
     `on_command(text) -> yanıt` çağrısının sonucunu seslendirir.
-    Yalnızca bu bilgisayarda çalışır (Telegram'la ilgisi yoktur).
+    Yalnızca bu bilgisayarda çalışır.
     """
 
     SILENCE_RMS = 320          # bu değerin altı "sessizlik"

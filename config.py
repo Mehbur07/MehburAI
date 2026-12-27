@@ -674,74 +674,14 @@ def remove_api_key() -> None:
 
 
 # ─────────────────────────────────────────────
-# 🤖 Telegram Uzaktan Kontrol Ayarları
-# ─────────────────────────────────────────────
-# Kullanıcı ayarlardan Telegram bilgilerini girer; bota yazarak MehburAI'ı uzaktan
-# yönetebilir (soru sor, /ekran, /foto, /aramabaslat ...). Bu ayarlar yalnızca yerel
-# `data/config.json` içinde tutulur (repoya girmez).
-
-# Cihaz sahibinin Telegram ID'si KODDA TUTULMAZ (kaynak koda / .exe'ye / GitHub'a
-# hassas bilgi girmesin diye) — Ayarlar > Telegram'dan girilir ve yalnızca yerel
-# `data/config.json` içinde durur. Bot yalnızca bu ID'den komut alır.
-# (🛡️ Güvenlik Modu — yetkisiz erişim alarmı — kullanıcı isteğiyle kaldırıldı; bu
-# fonksiyon adları geriye dönük uyum için "security" kalsa da artık yalnızca
-# Telegram uzaktan kontrol ayarlarını tutar.)
-
-SECURITY_DEFAULTS = {
-    "telegram_bot_token": "",         # BotFather'dan alınır ("MehburAI (Telegram)" botu)
-    "telegram_chat_id": "",           # cihaz sahibinin Telegram sohbet ID'si (ayarlardan girilir)
-    "telegram_remote_enabled": False, # bota yazarak MehburAI'ı uzaktan yönetme
-}
-
-
-def get_security_config() -> dict:
-    """Kayıtlı Telegram uzaktan kontrol ayarlarını (varsayılanlarla birleştirilmiş) döndürür."""
-    import re
-    config = load_config()
-    result = dict(SECURITY_DEFAULTS)
-    for key in SECURITY_DEFAULTS:
-        if key in config and config[key] not in (None, ""):
-            result[key] = config[key]
-    # Chat ID geçerli bir Telegram ID değilse (bozuk/maskeli) boş say — bot kimseyi yetkilendirmez
-    if not re.fullmatch(r"-?\d{5,}", str(result.get("telegram_chat_id", "")).strip()):
-        result["telegram_chat_id"] = ""
-    return result
-
-
-def is_valid_bot_token(token: str) -> bool:
-    """Telegram bot token biçimini doğrular: '<rakamlar>:<en az 30 karakter>'.
-    (Maskeli/bozuk değerlerin — örn. '••••' — kaydedilmesini engellemek için.)"""
-    import re
-    return bool(re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{30,}", (token or "").strip()))
-
-
-def update_security_config(**changes) -> None:
-    """Verilen Telegram ayarı anahtarlarını kaydeder."""
-    config = load_config()
-    for key, value in changes.items():
-        if key not in SECURITY_DEFAULTS:
-            continue
-        # Bot token: yalnızca GEÇERLİ biçimde bir token yazılabilir.
-        # Boş / maskeli / bozuk değerler yok sayılır (mevcut token korunur) —
-        # böylece maskeli alanın kapanışta gerçek token'ı ezmesi engellenir.
-        if key == "telegram_bot_token":
-            if not is_valid_bot_token(value):
-                continue
-            value = value.strip()
-        config[key] = value
-    save_config(config)
-
-
-# ─────────────────────────────────────────────
 # 🎙️ Sesli Sohbet (yalnız bu bilgisayarda)
 # ─────────────────────────────────────────────
 # "Mehbur" / "Hey Mehbur" uyandırma sözcüğü + doğal Türkçe seslendirme.
-# Yalnızca yerel makinede çalışır; Telegram tarafı sesli mesajı yazıya çevirir.
+# Yalnızca yerel makinede çalışır.
 
 VOICE_DEFAULTS = {
     "voice_enabled": False,               # yerel sesli asistan (mikrofonu dinler)
     "voice_tts_voice": "tr-TR-EmelNeural",  # tr-TR-EmelNeural (kadın) / tr-TR-AhmetNeural (erkek)
-    "telegram_voice_enabled": True,       # Telegram'daki sesli mesajları yazıya çevirip yanıtla
     "voice_overlay_enabled": True,        # uyandırınca JARVIS tarzı tam ekran nokta küresi
 }
 

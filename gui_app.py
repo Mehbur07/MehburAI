@@ -63,7 +63,6 @@ from config import (
     get_learn_config,
     get_logo_path,
     get_response_language,
-    get_security_config,
     get_sidebar_config,
     get_theme_config,
     get_voice_config,
@@ -77,12 +76,10 @@ from config import (
     update_learn_config,
     update_sidebar_config,
     update_theme_config,
-    is_valid_bot_token,
     load_config,
     remove_api_key,
     set_api_key,
     SUPPORTED_LANGUAGES,
-    update_security_config,
     update_voice_config,
 )
 from memory_engine import MemoryEngine
@@ -92,7 +89,6 @@ from account_client import (
     logout as account_logout, request_password_reset, verify_session,
 )
 from reminders import LATE_NOTE_SECONDS, get_reminder_service
-from telegram_bot import TelegramControlBot, TelegramNotifier
 from updater import check_for_update, fetch_latest_release_notes
 from background import SingleInstance, is_autostart_enabled, set_autostart
 
@@ -226,12 +222,8 @@ class MehburApp(ctk.CTk):
         self._tray_notified = False
         self._quitting = False
 
-        # 🤖 Telegram'dan uzaktan kontrol (bota yazarak MehburAI'ı yönetme)
+        # Yazılı sohbet ile sesli komut aynı anda zeka motoruna girmesin
         self._ai_lock = threading.Lock()
-        self.telegram_bot = TelegramControlBot(
-            query_handler=self._telegram_query,
-            security_status=self._telegram_status_text,
-        )
 
         # 🎙️ Sesli Sohbet (yalnız bu bilgisayarda — uyandırma sözcüğü + doğal ses)
         self.voice_assistant = (
@@ -273,11 +265,6 @@ class MehburApp(ctk.CTk):
         self.reminders = get_reminder_service()
         self.reminders.on_fire = self._on_reminder_fired
         self.reminders.start()
-
-        # Telegram'dan uzaktan kontrol etkinse bot dinlemesini başlat
-        if get_security_config().get("telegram_remote_enabled"):
-            if self.telegram_bot.start():
-                self._setup_tray()
 
         # Sesli sohbet etkinse mikrofon dinlemesini başlat
         if get_voice_config().get("voice_enabled") and self.voice_assistant is not None:
@@ -1961,7 +1948,7 @@ class MehburApp(ctk.CTk):
     # ─────────────────────────────────────────
 
     def _build_settings_panel(self):
-        """Gemini API anahtarı, Telegram uzaktan kontrol ve uygulama ayarları paneli."""
+        """Gemini API anahtarı ve uygulama ayarları paneli."""
         self.panel_settings.grid_columnconfigure(0, weight=1)
         self.panel_settings.grid_rowconfigure(0, weight=1)
 
@@ -2090,8 +2077,8 @@ class MehburApp(ctk.CTk):
         )
         self.api_test_lbl.pack(side="left", padx=12)
 
-        # 2. 🤖 Telegram Uzaktan Kontrol Kartı
-        self._build_security_card(self.settings_scroll)
+        # 2. 🖥️ Arka Planda Çalışma Kartı
+        self._build_background_card(self.settings_scroll)
 
         # 2b. 🎙️ Sesli Sohbet Kartı
         self._build_voice_card(self.settings_scroll)
@@ -2714,7 +2701,7 @@ class MehburApp(ctk.CTk):
     # ─────────────────────────────────────────
 
     def _build_voice_card(self, parent):
-        """Yerel sesli asistan (uyandırma sözcüğü) + Telegram sesli mesaj ayarları."""
+        """Yerel sesli asistan (uyandırma sözcüğü) ayarları."""
         vcfg = get_voice_config()
         deps_ok = voice_dependencies_ok()
 
@@ -2796,15 +2783,6 @@ class MehburApp(ctk.CTk):
             font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=11), text_color=Theme.TEXT_DARK,
         ).pack(anchor="w", padx=16, pady=(0, 8))
 
-        self.tg_voice_switch = ctk.CTkSwitch(
-            card, text="Telegram'daki sesli mesajları yazıya çevirip yanıtla",
-            command=self._toggle_telegram_voice, progress_color=Theme.STATUS_ONLINE,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-        )
-        self.tg_voice_switch.pack(anchor="w", padx=16, pady=(2, 8))
-        if vcfg.get("telegram_voice_enabled", True):
-            self.tg_voice_switch.select()
-
         _lbl, _col = self._VOICE_STATE_LABEL.get(
             "dinliyor" if (vcfg.get("voice_enabled") and deps_ok) else "kapali"
         )
@@ -2817,226 +2795,49 @@ class MehburApp(ctk.CTk):
         self.voice_status_lbl.pack(anchor="w", padx=16, pady=(0, 14))
 
     # ─────────────────────────────────────────
-    # 🛡️ GÜVENLİK MODU KARTI
+    # 🖥️ ARKA PLANDA ÇALIŞMA KARTI
     # ─────────────────────────────────────────
 
-    def _build_security_card(self, parent):
-        """🤖 Telegram'dan uzaktan kontrol ayarları (bot token, chat ID, aç/kapa).
-        (🛡️ Güvenlik Modu — yetkisiz erişim alarmı — kullanıcı isteğiyle kaldırıldı;
-        yalnızca metot adı geriye dönük uyum için "security" kalıyor.)"""
-        cfg = get_security_config()
-
+    def _build_background_card(self, parent):
+        """Windows açılışında otomatik başlatma anahtarı."""
         card = ctk.CTkFrame(
             parent, fg_color=Theme.BG_CARD, corner_radius=12,
-            border_width=1, border_color=Theme.STATUS_OFFLINE,
+            border_width=1, border_color=Theme.CYAN_DARK,
         )
         card.pack(fill="x", padx=0, pady=(0, 12))
-
-        head = ctk.CTkFrame(card, fg_color="transparent")
-        head.pack(fill="x", padx=16, pady=(16, 4))
         ctk.CTkLabel(
-            head, text="🤖 Telegram'dan Uzaktan Kontrol",
+            card, text="🖥️ Arka Planda Çalışma",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=16, weight="bold"),
-            text_color=Theme.STATUS_OFFLINE,
-        ).pack(side="left")
-
-        # — Arka planda / açılışta çalışma —
-        self.sec_autostart_switch = ctk.CTkSwitch(
+            text_color=Theme.CYAN_PRIMARY,
+        ).pack(anchor="w", padx=16, pady=(16, 4))
+        self.autostart_switch = ctk.CTkSwitch(
             card, text="Windows açılışında otomatik başlat (arka planda çalışır)",
             command=self._toggle_autostart, progress_color=Theme.STATUS_ONLINE,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
         )
-        self.sec_autostart_switch.pack(anchor="w", padx=16, pady=(4, 4))
+        self.autostart_switch.pack(anchor="w", padx=16, pady=(4, 4))
         if is_autostart_enabled():
-            self.sec_autostart_switch.select()
-        ctk.CTkLabel(
+            self.autostart_switch.select()
+        self.autostart_status = ctk.CTkLabel(
             card, text="Pencereyi kapatsan bile MehburAI sistem tepsisinde çalışmaya devam eder.",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=11), text_color=Theme.TEXT_DARK,
-        ).pack(anchor="w", padx=16, pady=(0, 12))
-
-        # — Telegram —
-        ctk.CTkLabel(
-            card, text="📨 Telegram Bağlantısı — bot: \"MehburAI (Telegram)\"",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12, weight="bold"),
-            text_color=Theme.TEXT_PRIMARY,
-        ).pack(anchor="w", padx=16, pady=(4, 2))
-        ctk.CTkLabel(
-            card, justify="left", wraplength=820,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=11),
-            text_color=Theme.TEXT_DARK,
-            text=(
-                "1) Telegram'da @BotFather → /newbot → ad: MehburAI (Telegram) → "
-                "bir kullanıcı adı ver → TOKEN'ı kopyala\n"
-                "2) Oluşturduğun bota Telegram'dan bir mesaj yaz (\"merhaba\")\n"
-                "3) Chat ID'n için: @userinfobot'a yaz, verdiği numarayı aşağıya gir"
-            ),
-        ).pack(anchor="w", padx=16, pady=(0, 6))
-
-        # Token'ı ASLA alana geri yazma (maskeli değer kaydedilip gerçek token'ı ezebiliyor).
-        # Kayıtlıysa alanı boş bırak, placeholder ile durumu belirt; boş bırakılırsa değişmez.
-        _tok_saved = is_valid_bot_token(cfg.get("telegram_bot_token", ""))
-        self.sec_tg_token = ctk.CTkEntry(
-            card,
-            placeholder_text=("✅ Token kayıtlı — değiştirmek için yeni token yapıştır"
-                              if _tok_saved else "Bot Token (123456:ABC-DEF...)"),
-            show="•", height=36,
-            fg_color=Theme.BG_INPUT, border_color=Theme.CYAN_DARK,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12), corner_radius=8,
         )
-        self.sec_tg_token.pack(fill="x", padx=16, pady=(0, 6))
-
-        chat_row = ctk.CTkFrame(card, fg_color="transparent")
-        chat_row.pack(fill="x", padx=16, pady=(0, 8))
-        chat_row.grid_columnconfigure(0, weight=1)
-        self.sec_tg_chat = ctk.CTkEntry(
-            chat_row, placeholder_text="Chat ID (örn. 123456789)", height=36,
-            fg_color=Theme.BG_INPUT, border_color=Theme.CYAN_DARK,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12), corner_radius=8,
-        )
-        self.sec_tg_chat.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        if cfg.get("telegram_chat_id"):
-            self.sec_tg_chat.insert(0, cfg["telegram_chat_id"])
-        ctk.CTkButton(
-            chat_row, text="🔎 Otomatik Bul", width=130, height=36,
-            font=ctk.CTkFont(size=12), fg_color=Theme.BG_CARD_HOVER,
-            hover_color=Theme.CYAN_DARK, command=self._autodetect_chat_id,
-        ).grid(row=0, column=1)
-
-        tg_btns = ctk.CTkFrame(card, fg_color="transparent")
-        tg_btns.pack(anchor="w", padx=16, pady=(0, 10))
-        ctk.CTkButton(
-            tg_btns, text="💾 Telegram Kaydet", width=150, height=32,
-            font=ctk.CTkFont(size=12), fg_color=Theme.BG_CARD_HOVER,
-            hover_color=Theme.CYAN_DARK, command=self._save_telegram,
-        ).pack(side="left", padx=(0, 8))
-        ctk.CTkButton(
-            tg_btns, text="📨 Test Gönder", width=120, height=32,
-            font=ctk.CTkFont(size=12), fg_color=Theme.BG_CARD_HOVER,
-            hover_color=Theme.CYAN_DARK, command=self._test_telegram,
-        ).pack(side="left")
-
-        # — Telegram'dan uzaktan kontrol —
-        self.sec_remote_switch = ctk.CTkSwitch(
-            card,
-            text="🤖 Telegram'dan uzaktan kontrol (bota yazarak MehburAI'ı yönet)",
-            command=self._toggle_remote, progress_color=Theme.STATUS_ONLINE,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-        )
-        self.sec_remote_switch.pack(anchor="w", padx=16, pady=(2, 2))
-        if cfg.get("telegram_remote_enabled"):
-            self.sec_remote_switch.select()
-        ctk.CTkLabel(
-            card, justify="left", wraplength=820,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=11), text_color=Theme.TEXT_DARK,
-            text=(
-                "Açıkken yalnızca yukarıdaki Chat ID (cihaz sahibi) bota komut verebilir; "
-                "diğer herkes yok sayılır. Bota normal mesaj yaz (soru sor, \"not defteri aç\", "
-                "\"sesi kıs\"...) ya da /ekran, /foto, /durum komutlarını kullan."
-            ),
-        ).pack(anchor="w", padx=16, pady=(0, 12))
-
-        self.sec_status = ctk.CTkLabel(
-            card, text=self._telegram_status_text(),
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=11, weight="bold"),
-            text_color=Theme.TEXT_SECONDARY,
-        )
-        self.sec_status.pack(anchor="w", padx=16, pady=(0, 14))
-
-    def _telegram_status_text(self) -> str:
-        parts = ["🟢 Uzaktan kontrol açık" if self.telegram_bot.is_running() else "🔴 Uzaktan kontrol kapalı"]
-        parts.append("Telegram bilgileri ✓" if self.telegram_bot.is_configured() else "Telegram bilgileri eksik")
-        return "  •  ".join(parts)
-
-    def _refresh_security_status(self):
-        if hasattr(self, "sec_status"):
-            self.sec_status.configure(text=self._telegram_status_text())
+        self.autostart_status.pack(anchor="w", padx=16, pady=(0, 14))
 
     def _toggle_autostart(self):
-        want = bool(self.sec_autostart_switch.get())
+        want = bool(self.autostart_switch.get())
         ok = set_autostart(want)
         if not ok:
-            (self.sec_autostart_switch.deselect if want else self.sec_autostart_switch.select)()
-            self.sec_status.configure(
+            (self.autostart_switch.deselect if want else self.autostart_switch.select)()
+            self.autostart_status.configure(
                 text="⚠️ Otomatik başlatma ayarlanamadı.", text_color=Theme.STATUS_WARNING
             )
         else:
-            self.sec_status.configure(
+            self.autostart_status.configure(
                 text=("✅ Windows açılışında otomatik başlayacak." if want
                       else "Otomatik başlatma kapatıldı."),
                 text_color=Theme.STATUS_ONLINE if want else Theme.TEXT_SECONDARY,
             )
-
-    def _save_telegram(self):
-        changes = {"telegram_chat_id": self.sec_tg_chat.get().strip()}
-
-        raw_token = self.sec_tg_token.get().strip()
-        # Boş alan = "token'a dokunma". Sadece alanda gerçek bir token varsa yaz.
-        if raw_token and not all(ch == "•" for ch in raw_token):
-            if is_valid_bot_token(raw_token):
-                changes["telegram_bot_token"] = raw_token
-                self.sec_tg_token.delete(0, "end")   # sırrı ekranda / bellekte tutma
-                self.sec_tg_token.configure(
-                    placeholder_text="✅ Token kayıtlı — değiştirmek için yeni token yapıştır"
-                )
-            else:
-                self.sec_status.configure(
-                    text="⚠️ Bot Token biçimi geçersiz (ör. 123456789:AA...). Token kaydedilmedi.",
-                    text_color=Theme.STATUS_WARNING,
-                )
-                update_security_config(**changes)   # yine de Chat ID'yi kaydet
-                return
-
-        update_security_config(**changes)
-        self.sec_status.configure(text="✅ Telegram bilgileri kaydedildi.", text_color=Theme.STATUS_ONLINE)
-        # Uzaktan kontrol açık ama bot henüz çalışmıyorsa (bilgiler yeni girildi) başlat.
-        # Zaten çalışıyorsa döngü yeni token/chat ID'yi bir sonraki turda kendiliğinden kullanır.
-        if get_security_config().get("telegram_remote_enabled") and not self.telegram_bot.is_running():
-            self.telegram_bot.start()
-        self.after(1800, self._refresh_security_status)
-
-    def _autodetect_chat_id(self):
-        token = self.sec_tg_token.get().strip()
-        if not token or all(ch == "•" for ch in token):
-            token = get_security_config().get("telegram_bot_token", "").strip()
-        if not is_valid_bot_token(token):
-            self.sec_status.configure(text="⚠️ Önce geçerli bir Bot Token kaydet.",
-                                      text_color=Theme.STATUS_WARNING)
-            return
-        self.sec_status.configure(
-            text="🔎 Bota yazdığın mesaj aranıyor...", text_color=Theme.TEXT_SECONDARY
-        )
-
-        def worker():
-            chat_id, msg = TelegramNotifier.detect_chat_id(token)
-
-            def show():
-                if chat_id and self.sec_tg_chat.winfo_exists():
-                    self.sec_tg_chat.delete(0, "end")
-                    self.sec_tg_chat.insert(0, chat_id)
-                    self._save_telegram()
-                if hasattr(self, "sec_status") and self.sec_status.winfo_exists():
-                    self.sec_status.configure(
-                        text=("✅ " if chat_id else "⚠️ ") + msg,
-                        text_color=(Theme.STATUS_ONLINE if chat_id else Theme.STATUS_WARNING),
-                    )
-            self._ui_call(show)
-        threading.Thread(target=worker, daemon=True, name="MehburAI-ChatIdDetect").start()
-
-    def _test_telegram(self):
-        self._save_telegram()
-        self.sec_status.configure(text="📨 Test mesajı gönderiliyor...", text_color=Theme.TEXT_SECONDARY)
-
-        def worker():
-            ok, msg = TelegramNotifier.test()
-
-            def show():
-                if hasattr(self, "sec_status") and self.sec_status.winfo_exists():
-                    self.sec_status.configure(
-                        text=("✅ " if ok else "❌ ") + msg,
-                        text_color=(Theme.STATUS_ONLINE if ok else Theme.STATUS_OFFLINE),
-                    )
-            self._ui_call(show)
-        threading.Thread(target=worker, daemon=True, name="MehburAI-TelegramTest").start()
 
     def _ui_call(self, fn):
         """Arka plan thread'inden UI'ı güvenle günceller (pencere kapandıysa yut)."""
@@ -3045,21 +2846,6 @@ class MehburApp(ctk.CTk):
                 self.after(0, fn)
         except Exception:
             pass
-
-    # ── Telegram'dan uzaktan kontrol ──
-
-    def _telegram_query(self, text: str):
-        """Telegram botundan gelen mesajı MehburAI zeka motoruna verir, yanıtı döndürür.
-        (Bot kendi thread'inde çağırır — GUI thread'ini bloklamaz.)
-        🎨 Görsel üretildi/düzenlendiyse (metin, görsel_yolu) tuple'ı döner —
-        bot bunu fotoğraf olarak gönderir."""
-        with self._ai_lock:
-            result = self.ai.process_query(text)
-        answer = (result or {}).get("answer", "") or "(boş yanıt)"
-        src = (result or {}).get("source", "")
-        full = f"{answer}\n\n— {src}" if src else answer
-        image_path = (result or {}).get("image_path")
-        return (full, image_path) if image_path else full
 
     # ── 🎙️ Sesli Sohbet (yalnız bilgisayarda) ──
 
@@ -3402,40 +3188,11 @@ class MehburApp(ctk.CTk):
             daemon=True, name="MehburAI-VoiceTest",
         ).start()
 
-    def _toggle_telegram_voice(self):
-        update_voice_config(telegram_voice_enabled=bool(self.tg_voice_switch.get()))
-
     def _toggle_overlay(self):
         want = bool(self.jarvis_switch.get())
         update_voice_config(voice_overlay_enabled=want)
         if not want and self.jarvis is not None:
             self.jarvis.hide()
-
-    def _toggle_remote(self):
-        """Ayarlardaki '🤖 Telegram'dan uzaktan kontrol' anahtarı."""
-        want = bool(self.sec_remote_switch.get())
-        if want and not self.telegram_bot.is_configured():
-            self.sec_remote_switch.deselect()
-            self.sec_status.configure(
-                text="⚠️ Önce Telegram Bot Token + Chat ID kaydet.",
-                text_color=Theme.STATUS_WARNING,
-            )
-            return
-        update_security_config(telegram_remote_enabled=want)
-        if want:
-            started = self.telegram_bot.start()
-            self._setup_tray()
-            self.sec_status.configure(
-                text=("✅ Telegram uzaktan kontrol açık — bota /yardim yaz." if started
-                      else "⚠️ Bot başlatılamadı (Telegram bilgileri eksik)."),
-                text_color=Theme.STATUS_ONLINE if started else Theme.STATUS_WARNING,
-            )
-        else:
-            self.telegram_bot.stop()
-            self.sec_status.configure(
-                text="Telegram uzaktan kontrol kapatıldı.", text_color=Theme.TEXT_SECONDARY
-            )
-        self.after(1800, self._refresh_security_status)
 
     def _save_api_key(self):
         """API anahtarını kaydeder; biçiminden anlaşılan şirketi de belirtir."""
@@ -3560,7 +3317,7 @@ class MehburApp(ctk.CTk):
     # ── Sistem tepsisi (arka planda çalışma) ──
 
     def _setup_tray(self):
-        """Telegram uzaktan kontrol açıkken pencere kapatılsa bile uygulama tepside çalışmaya devam eder."""
+        """Tepsi simgesini kurar: pencere kapatılsa bile uygulama tepside çalışmaya devam eder."""
         if self._tray is not None:
             return
         try:
@@ -3594,19 +3351,13 @@ class MehburApp(ctk.CTk):
         threading.Thread(target=self._tray.run, daemon=True, name="MehburAI-Tray").start()
 
     def _on_reminder_fired(self, r: dict):
-        """Hatırlatıcının zamanı geldi (zamanlayıcı thread'inde): pencere + ses + Telegram."""
+        """Hatırlatıcının zamanı geldi (zamanlayıcı thread'inde): pencere + ses."""
         text = r.get("message", "")
         late = r.get("late_seconds", 0)
         note = ""
         if late > LATE_NOTE_SECONDS:
             due = datetime.fromtimestamp(r["due_ts"]).strftime("%d.%m %H:%M")
             note = f" (kaçırıldı: {due})"
-        if TelegramNotifier.is_configured():
-            threading.Thread(
-                target=TelegramNotifier.send_message,
-                args=(f"⏰ Hatırlatma: {text}{note}",),
-                daemon=True, name="MehburAI-ReminderTG",
-            ).start()
         self._ui_call(lambda: self._show_reminder_popup(text, note))
         if TextToSpeech is not None and get_voice_config().get("voice_enabled"):
             try:
@@ -3657,18 +3408,9 @@ class MehburApp(ctk.CTk):
         except Exception:
             pass
 
-    def _persist_all_settings(self):
-        """Kapanmadan önce ayarların diske yazıldığından emin ol."""
-        try:
-            if hasattr(self, "sec_tg_token"):
-                self._save_telegram()
-        except Exception:
-            pass
-
     def _real_quit(self):
         """Uygulamayı tamamen kapatır (tepsi dahil)."""
         self._quitting = True
-        self._persist_all_settings()
         self.network.stop()
         try:
             self.learner.stop()
@@ -3676,10 +3418,6 @@ class MehburApp(ctk.CTk):
             pass
         try:
             self.reminders.stop()
-        except Exception:
-            pass
-        try:
-            self.telegram_bot.stop()
         except Exception:
             pass
         try:
@@ -3721,55 +3459,23 @@ class MehburApp(ctk.CTk):
         self._hide_to_tray()
 
     def _confirm_quit(self):
-        """'Çıkış' düğmesi — Telegram uzaktan kontrol açıksa uyar, değilse direkt kapat."""
-        if get_security_config().get("telegram_remote_enabled"):
-            dlg = ctk.CTkToplevel(self)
-            dlg.title(i18n.t("Çıkış"))
-            dlg.geometry("420x180")
-            dlg.transient(self)
-            dlg.attributes("-topmost", True)
-            dlg.after(120, dlg.grab_set)
-            ctk.CTkLabel(
-                dlg, wraplength=380, justify="center",
-                text="🤖 Telegram'dan uzaktan kontrol açık. Tamamen çıkarsan bot da durur.\n\n"
-                     "Ne yapmak istersin?",
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-            ).pack(padx=16, pady=(18, 12))
-            row = ctk.CTkFrame(dlg, fg_color="transparent")
-            row.pack()
-            ctk.CTkButton(
-                row, text="Tepsiye gizle", width=130, fg_color=Theme.CYAN_PRIMARY,
-                text_color=Theme.BG_DARKEST,
-                command=lambda: (dlg.destroy(), self._hide_to_tray()),
-            ).pack(side="left", padx=6)
-            ctk.CTkButton(
-                row, text="Tamamen çık", width=130, fg_color="#44111E", text_color="#FF8888",
-                command=lambda: (dlg.destroy(), self._real_quit()),
-            ).pack(side="left", padx=6)
-        else:
-            self._real_quit()
+        """'Çıkış' düğmesi — uygulamayı tamamen kapatır."""
+        self._real_quit()
 
     def _hide_to_tray(self):
-        """Pencereyi sistem tepsisine gizler — uygulama (ve Telegram uzaktan kontrol) çalışmaya devam eder."""
-        self._persist_all_settings()
+        """Pencereyi sistem tepsisine gizler — uygulama çalışmaya devam eder."""
         self._setup_tray()
         if self._tray is not None:
             self.withdraw()
             if not self._tray_notified:
                 self._tray_notified = True
-                msg = ("Telegram uzaktan kontrol arka planda çalışıyor. "
-                       if get_security_config().get("telegram_remote_enabled")
-                       else "MehburAI tepside çalışıyor. ")
                 try:
-                    self._tray.notify(msg + "Açmak için tepsi simgesine çift tıkla.", "MehburAI")
+                    self._tray.notify("MehburAI tepside çalışıyor. Açmak için tepsi simgesine çift tıkla.", "MehburAI")
                 except Exception:
                     pass
         else:
-            # pystray yoksa: uzaktan kontrol açıksa gizle, değilse tamamen çık
-            if get_security_config().get("telegram_remote_enabled"):
-                self.iconify()
-            else:
-                self._real_quit()
+            # pystray yoksa gizlenecek yer yok: tamamen çık
+            self._real_quit()
 
     # Geriye dönük uyum
     def _on_close(self):

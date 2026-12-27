@@ -1,6 +1,6 @@
 # MehburAI Kullanım Şartları
 
-**Son güncelleme:** 19 Kasım 2026
+**Son güncelleme:** 27 Aralık 2026
 
 MehburAI'yi indirerek, kurarak ya da kullanarak aşağıdaki şartları kabul etmiş olursun.
 Kabul etmiyorsan uygulamayı kullanma.
@@ -38,11 +38,11 @@ Bu şartlara aykırı kullanımda geliştirici, hesabını askıya alabilir ya d
 
 MehburAI, senin verdiğin komutlarla bilgisayarında işlem yapabilir (program açma, dosya/klasör oluşturma,
 ses ve parlaklık ayarı, ekranı kilitleme, kapatma/yeniden başlatma gibi). Verdiğin komutların sonuçlarından
-sen sorumlusun. Telegram uzaktan kontrolünü açarsan botunun ve sohbetinin güvenliği de senin sorumluluğundadır.
+sen sorumlusun.
 
 ## 6. Üçüncü taraf servisler
 
-Uygulama; Google Gemini, OpenAI, Anthropic, Supabase, Telegram, Microsoft, GitHub gibi servisleri kullanabilir.
+Uygulama; Google Gemini, OpenAI, Anthropic, Supabase, Microsoft, GitHub gibi servisleri kullanabilir.
 Bu servislerin kendi kullanım şartları ve gizlilik politikaları geçerlidir. Bunların kesintisinden ya da
 değişikliğinden geliştirici sorumlu değildir. Kendi API anahtarlarını kullanıyorsan, onların maliyeti ve
 kotaları sana aittir.

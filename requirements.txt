@@ -5,10 +5,10 @@
 customtkinter>=5.2.0
 Pillow>=10.0.0
 
-# HTTP istekleri — Gemini REST API + Wikipedia + Telegram bildirimi
+# HTTP istekleri — Gemini REST API + Wikipedia
 requests>=2.31.0
 
-# 👁️ Kamera ile görsel anlama + Telegram /foto — web kameradan fotoğraf yakalama
+# 👁️ Kamera ile görsel anlama — web kameradan fotoğraf yakalama
 # (opsiyonel: kurulu değilse bu özellikler devre dışı kalır, diğer her şey çalışır)
 opencv-python>=4.9.0
 
@@ -16,8 +16,8 @@ opencv-python>=4.9.0
 # (opsiyonel: kurulu değilse pencere kapatınca simge durumuna küçülür)
 pystray>=0.19.0
 
-# 🎙️ Sesli Sohbet — "Mehbur" uyandırma sözcüğü + doğal Türkçe seslendirme +
-# Telegram sesli mesaj → yazı. (opsiyonel: kurulu değilse sesli sohbet kartı
+# 🎙️ Sesli Sohbet — "Mehbur" uyandırma sözcüğü + doğal Türkçe seslendirme.
+# (opsiyonel: kurulu değilse sesli sohbet kartı
 # devre dışı görünür, diğer her şey çalışır.)
 #   vosk       → çevrimdışı Türkçe konuşma tanıma (ilk açılışta ~35 MB model iner)
 #   sounddevice→ mikrofon kaydı + hoparlörden oynatma

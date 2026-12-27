@@ -1,6 +1,6 @@
 # MehburAI Gizlilik Politikası
 
-**Son güncelleme:** 19 Kasım 2026
+**Son güncelleme:** 27 Aralık 2026
 
 MehburAI, bilgisayarında çalışan bir masaüstü yapay zeka asistanıdır. Bu sayfa, uygulamanın hangi
 verileri nerede sakladığını ve hangi durumlarda üçüncü taraf servislere veri gönderdiğini açıklar.
@@ -28,7 +28,7 @@ Aşağıdakiler yalnızca uygulamanın `data/` klasöründe, senin bilgisayarın
 - Sohbetlerin ve mesaj geçmişin, "hafıza" (öğrenilen soru-cevaplar)
 - Hatırlatıcıların ve alarmların
 - Ayarların (tema, dil, ses seçimi vb.) ve girdiğin API anahtarları (Gemini, OpenAI, Anthropic)
-- Telegram bot bilgilerin, kamerayla ya da ekran görüntüsüyle aldığın görüntüler (kullanırsan)
+- Kamerayla ya da ekran görüntüsüyle aldığın görüntüler (kullanırsan)
 
 Bu verileri silmek için uygulamayı kaldırıp `data/` klasörünü silmen yeterlidir.
 
@@ -43,7 +43,6 @@ ve gerektiği kadar veri gider:
 | OpenAI / Anthropic | Yalnızca kendi anahtarını girip seçersen | Sorun |
 | Wikipedia, Reddit, Stack Exchange | Bilgi/ürün araması | Arama ifaden |
 | Pollinations | Ücretsiz görsel üretimi | Görsel isteğin (metin) |
-| Telegram | Telegram uzaktan kontrolünü açarsan | Senin botun üzerinden yazışmalar |
 | Microsoft (Edge sesleri) | Sesli yanıt seslendirilirken | Seslendirilecek yanıt metni |
 | GitHub | Güncelleme denetimi ve indirme | Sürüm sorgusu (IP adresin GitHub'a görünür) |
 | Supabase / Google | Hesap işlemleri | Bkz. bölüm 1 |
