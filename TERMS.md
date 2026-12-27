@@ -11,11 +11,9 @@ MehburAI, bilgisayarında çalışan; sorularını yanıtlayan, bilgisayarında 
 ekran görüntüsü, hatırlatıcı vb.) senin komutunla yapan bir masaüstü yapay zeka asistanıdır. Yazılım
 **MIT lisansı** altında, açık kaynak olarak sunulur.
 
-## 2. Hesabın
+## 2. Hesap
 
-- Giriş için e-posta ve şifre ya da Google hesabı kullanırsın. Hesap bilgilerini güvende tutmak senin sorumluluğundur.
-- Doğru ve kendine ait bir e-posta adresi kullanmalısın.
-- Hesabını başkasına devretmemelisin.
+- MehburAI'yi kullanmak için hesap gerekmez. Yalnızca 2.7 ve daha eski sürümler giriş ister.
 - Verilerin nasıl işlendiği [Gizlilik Politikası](PRIVACY.md) sayfasında anlatılır.
 
 ## 3. Kabul edilebilir kullanım
@@ -23,10 +21,7 @@ ekran görüntüsü, hatırlatıcı vb.) senin komutunla yapan bir masaüstü ya
 Şunları yapmamayı kabul edersin:
 
 - Uygulamayı yasa dışı amaçlarla ya da başkalarına zarar vermek için kullanmak
-- Hesap sistemini ya da servisleri kötüye kullanmak, aşırı istek göndermek, güvenlik önlemlerini aşmaya çalışmak
-- Başkalarının hesabına izinsiz girmeye çalışmak
-
-Bu şartlara aykırı kullanımda geliştirici, hesabını askıya alabilir ya da kapatabilir.
+- Uygulamanın kullandığı servisleri kötüye kullanmak, aşırı istek göndermek, güvenlik önlemlerini aşmaya çalışmak
 
 ## 4. Yapay zeka yanıtları
 
@@ -42,7 +37,7 @@ sen sorumlusun.
 
 ## 6. Üçüncü taraf servisler
 
-Uygulama; Google Gemini, OpenAI, Anthropic, Supabase, Microsoft, GitHub gibi servisleri kullanabilir.
+Uygulama; Google Gemini, OpenAI, Anthropic, Microsoft, GitHub gibi servisleri kullanabilir.
 Bu servislerin kendi kullanım şartları ve gizlilik politikaları geçerlidir. Bunların kesintisinden ya da
 değişikliğinden geliştirici sorumlu değildir. Kendi API anahtarlarını kullanıyorsan, onların maliyeti ve
 kotaları sana aittir.
@@ -55,7 +50,7 @@ Yasaların izin verdiği ölçüde geliştirici, uygulamanın kullanımından do
 
 ## 8. Hizmette değişiklik
 
-Geliştirici, uygulamayı ve hesap sistemini önceden haber vermeden güncelleyebilir, değiştirebilir ya da
+Geliştirici, uygulamayı önceden haber vermeden güncelleyebilir, değiştirebilir ya da
 sonlandırabilir. Ücretsiz bir proje olduğu için süreklilik garantisi verilmez.
 
 ## 9. Şartlarda değişiklik

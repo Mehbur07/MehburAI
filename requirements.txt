@@ -33,6 +33,3 @@ numpy>=1.24.0
 # NOT: Eski `google-generativeai` paketi Google tarafından kullanımdan
 # kaldırıldı ve MehburAI artık Gemini / OpenAI / Anthropic'e doğrudan REST
 # üzerinden bağlanıyor. Ekstra bir SDK gerekmiyor.
-#
-# account_server.py (ayrı çalıştırılan hesap sunucusu) yalnızca Python standart
-# kütüphanesini kullanır — buraya ek bağımlılık gerekmez.

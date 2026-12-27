@@ -43,8 +43,6 @@ from auto_learner import IdleLearner
 from config import (
     AI_MODELS,
     APP_VERSION,
-    clear_account_session,
-    get_account_config,
     get_ai_model,
     model_display_name,
     set_ai_model,
@@ -72,7 +70,6 @@ from config import (
     SIDEBAR_COLLAPSED_WIDTH,
     SIDEBAR_MIN_WIDTH,
     SIDEBAR_MAX_WIDTH,
-    update_account_config,
     update_learn_config,
     update_sidebar_config,
     update_theme_config,
@@ -84,10 +81,6 @@ from config import (
 )
 from memory_engine import MemoryEngine
 from network_manager import NetworkMonitor
-from account_client import (
-    authenticate, confirm_password_reset, google_enabled, google_login,
-    logout as account_logout, request_password_reset, verify_session,
-)
 from reminders import LATE_NOTE_SECONDS, get_reminder_service
 from updater import check_for_update, fetch_latest_release_notes
 from background import SingleInstance, is_autostart_enabled, set_autostart
@@ -280,9 +273,6 @@ class MehburApp(ctk.CTk):
         # Sohbet listesi + aktif sohbetin geçmişi
         self._refresh_conversation_list()
         self._load_active_conversation()
-
-        # 🔐 Oturum yoksa açılışta giriş / kayıt ekranı uygulamanın üstünü kaplar
-        self._init_auth_gate()
 
         # Pencere Kapanış Olayı
         # Bazı Windows kurulumlarında kısayoldan açılışın hemen ardından, pencere
@@ -2083,11 +2073,10 @@ class MehburApp(ctk.CTk):
         # 2b. 🎙️ Sesli Sohbet Kartı
         self._build_voice_card(self.settings_scroll)
 
-        # 2c. 🎨 Görünüm (renk ayarı) + 2d. 🧠 Otomatik Öğrenme + 2e. 🌐 Yanıt Dili + 2f. 👤 Hesap
+        # 2c. 🎨 Görünüm (renk ayarı) + 2d. 🧠 Otomatik Öğrenme + 2e. 🌐 Yanıt Dili
         self._build_appearance_card(self.settings_scroll)
         self._build_learn_card(self.settings_scroll)
         self._build_language_card(self.settings_scroll)
-        self._build_account_card(self.settings_scroll)
 
         # 3. Ağ Testi & Durum Kartı
         net_card = ctk.CTkFrame(
@@ -2400,301 +2389,6 @@ class MehburApp(ctk.CTk):
             i18n.set_language(code)
             i18n.relocalize(self)
             self.title(i18n.t("MehburAI — Hibrit Akıllı Asistan"))
-
-    # ─────────────────────────────────────────
-    # 👤 HESAP KARTI (kendi barındırdığın account_server.py'ye e-posta+şifre)
-    # ─────────────────────────────────────────
-
-    def _build_account_card(self, parent):
-        """Ayarlar'da yalnızca oturum bilgisi + Çıkış Yap. Giriş / kayıt, açılışta çıkan
-        giriş ekranında yapılır (bkz. _build_auth_gate); sunucu adresini MehburAI kendisi bulur."""
-        card = ctk.CTkFrame(parent, fg_color=Theme.BG_CARD, corner_radius=12,
-                            border_width=1, border_color=Theme.CYAN_DARK)
-        card.pack(fill="x", padx=0, pady=(0, 12))
-
-        ctk.CTkLabel(card, text="👤 Hesap",
-                     font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=16, weight="bold"),
-                     text_color=Theme.CYAN_PRIMARY).pack(anchor="w", padx=16, pady=(16, 8))
-
-        row = ctk.CTkFrame(card, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=(0, 14))
-        self.account_logged_lbl = ctk.CTkLabel(
-            row, text="", font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=13, weight="bold"),
-            text_color=Theme.STATUS_ONLINE)
-        self.account_logged_lbl.pack(side="left", padx=(0, 10))
-        ctk.CTkButton(row, text="🚪 Çıkış Yap", height=30, width=110,
-                      fg_color=Theme.BG_CARD_HOVER, hover_color="#44111E", text_color="#FF8888",
-                      command=self._account_logout).pack(side="left")
-
-        self._refresh_account_view()
-
-    def _refresh_account_view(self):
-        email = get_account_config()["account_email"]
-        if hasattr(self, "account_logged_lbl"):
-            self.account_logged_lbl.configure(
-                text=f"✅ Giriş yapıldı: {email}" if email else "Giriş yapılmadı")
-
-    def _account_logout(self):
-        threading.Thread(target=account_logout, daemon=True, name="MehburAI-AccountLogout").start()
-        self._refresh_account_view()
-        self._show_auth_gate()
-
-    # ─────────────────────────────────────────
-    # 🔐 AÇILIŞ GİRİŞ / KAYIT EKRANI (oturum yoksa uygulamanın üstünü kaplar)
-    # ─────────────────────────────────────────
-
-    def _build_auth_gate(self):
-        self._auth_mode = "login"
-        self._auth_busy = False
-        gate = ctk.CTkFrame(self, fg_color=Theme.BG_DARK, corner_radius=0)
-        self.auth_gate = gate
-
-        card = ctk.CTkFrame(gate, fg_color=Theme.BG_CARD, corner_radius=16,
-                            border_width=1, border_color=Theme.CYAN_DARK)
-        card.place(relx=0.5, rely=0.5, anchor="center")
-
-        ctk.CTkLabel(card, text="MehburAI",
-                     font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=13),
-                     text_color=Theme.TEXT_SECONDARY).pack(pady=(28, 0))
-        self.auth_title = ctk.CTkLabel(
-            card, text="GİRİŞ YAP",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=28, weight="bold"),
-            text_color=Theme.CYAN_PRIMARY)
-        self.auth_title.pack(padx=60, pady=(2, 20))
-
-        entry_kw = dict(width=320, height=42, corner_radius=10,
-                        fg_color=Theme.BG_INPUT, border_color=Theme.CYAN_DARK)
-        cap_kw = dict(font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-                      text_color=Theme.TEXT_SECONDARY, anchor="w")
-        ctk.CTkLabel(card, text="E-posta", **cap_kw).pack(padx=44, pady=(0, 3), anchor="w")
-        self.auth_email_entry = ctk.CTkEntry(card, **entry_kw)
-        self.auth_email_entry.pack(padx=40, pady=(0, 10))
-
-        # Reset step 2: the code from the e-mail (packed only in "reset" mode)
-        self.auth_code_caption = ctk.CTkLabel(card, text="E-postana gelen kod", **cap_kw)
-        self.auth_code_entry = ctk.CTkEntry(card, **entry_kw)
-
-        self.auth_pass_caption = ctk.CTkLabel(card, text="Şifre", **cap_kw)
-        self.auth_pass_caption.pack(padx=44, pady=(0, 3), anchor="w")
-        self.auth_pass_entry = ctk.CTkEntry(card, show="•", **entry_kw)
-        self.auth_pass_entry.pack(padx=40, pady=(0, 6))
-
-        self.auth_opts_row = ctk.CTkFrame(card, fg_color="transparent")
-        self.auth_opts_row.pack(fill="x", padx=44, pady=(0, 12))
-        self.auth_show_pw = ctk.CTkCheckBox(
-            self.auth_opts_row, text="Şifreyi göster", command=self._toggle_pw_visibility,
-            checkbox_width=18, checkbox_height=18, border_width=2,
-            fg_color=Theme.CYAN_PRIMARY, hover_color=Theme.CYAN_GLOW, border_color=Theme.CYAN_DARK,
-            checkmark_color=Theme.BG_DARKEST, text_color=Theme.TEXT_SECONDARY,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12))
-        self.auth_show_pw.pack(side="left")
-        self.auth_forgot_link = ctk.CTkLabel(
-            self.auth_opts_row, text="Şifremi unuttum", cursor="hand2",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12, weight="bold", underline=True),
-            text_color=Theme.CYAN_PRIMARY)
-        self.auth_forgot_link.pack(side="right")
-        self.auth_forgot_link.bind("<Button-1>", lambda _e: self._set_auth_mode("forgot"))
-        for e in (self.auth_email_entry, self.auth_code_entry, self.auth_pass_entry):
-            e.bind("<Return>", lambda _e: self._auth_submit())
-
-        self.auth_btn = ctk.CTkButton(
-            card, text="Giriş Yap", width=320, height=42, corner_radius=10,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=14, weight="bold"),
-            fg_color=Theme.CYAN_PRIMARY, hover_color=Theme.CYAN_GLOW,
-            text_color=Theme.BG_DARKEST, command=self._auth_submit)
-        self.auth_btn.pack(padx=40, pady=(0, 8))
-
-        self.auth_google_btn = ctk.CTkButton(
-            card, text="G   Google ile devam et", width=320, height=42, corner_radius=10,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=14, weight="bold"),
-            fg_color="transparent", border_width=1, border_color=Theme.CYAN_DARK,
-            hover_color=Theme.BG_CARD_HOVER, text_color=Theme.TEXT_PRIMARY,
-            command=self._auth_google)
-        # Hidden until Supabase reports that Google sign-in is enabled (a dead button is worse than none)
-
-        self.auth_status = ctk.CTkLabel(
-            card, text="", wraplength=320, justify="center",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12), text_color=Theme.TEXT_SECONDARY)
-        self.auth_status.pack(padx=40, pady=(0, 4))
-
-        self.auth_switch_row = ctk.CTkFrame(card, fg_color="transparent")
-        self.auth_switch_row.pack(padx=40, pady=(6, 26))
-        self.auth_switch_lbl = ctk.CTkLabel(
-            self.auth_switch_row, text="Eğer kayıt olmadıysanız",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12), text_color=Theme.TEXT_SECONDARY)
-        self.auth_switch_lbl.pack(side="left")
-        self.auth_switch_link = ctk.CTkLabel(
-            self.auth_switch_row, text="kayıt olun", cursor="hand2",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12, weight="bold", underline=True),
-            text_color=Theme.CYAN_PRIMARY)
-        self.auth_switch_link.pack(side="left", padx=(4, 0))
-        self.auth_switch_link.bind("<Button-1>", lambda _e: self._set_auth_mode(
-            "register" if self._auth_mode == "login" else "login"))
-        self._google_ready = False   # set once Supabase reports Google sign-in as enabled
-
-    _AUTH_MODES = {
-        # mode: (title, button, switch text, switch link, password caption)
-        "login": ("GİRİŞ YAP", "Giriş Yap", "Eğer kayıt olmadıysanız", "kayıt olun", "Şifre"),
-        "register": ("KAYIT OL", "Devam Et", "Zaten bir hesabınız var mı?", "giriş yapın",
-                     "Şifre (en az 8 karakter)"),
-        "forgot": ("ŞİFREMİ UNUTTUM", "Kod Gönder", "Şifreni hatırladın mı?", "giriş yapın", ""),
-        "reset": ("YENİ ŞİFRE", "Şifreyi Güncelle", "Şifreni hatırladın mı?", "giriş yapın",
-                  "Yeni şifre (en az 8 karakter)"),
-    }
-
-    def _set_auth_mode(self, mode: str):
-        self._auth_mode = mode
-        title, btn, sw_lbl, sw_link, pass_cap = self._AUTH_MODES[mode]
-        self.auth_title.configure(text=title)
-        self.auth_btn.configure(text=btn)
-        self.auth_switch_lbl.configure(text=sw_lbl)
-        self.auth_switch_link.configure(text=sw_link)
-        if pass_cap:
-            self.auth_pass_caption.configure(text=pass_cap)
-
-        # Re-pack the form in the right order for this mode
-        for w in (self.auth_code_caption, self.auth_code_entry, self.auth_pass_caption,
-                  self.auth_pass_entry, self.auth_opts_row):
-            w.pack_forget()
-        if mode == "reset":
-            self.auth_code_caption.pack(padx=44, pady=(0, 3), anchor="w", before=self.auth_btn)
-            self.auth_code_entry.pack(padx=40, pady=(0, 10), before=self.auth_btn)
-        if mode != "forgot":
-            self.auth_pass_caption.pack(padx=44, pady=(0, 3), anchor="w", before=self.auth_btn)
-            self.auth_pass_entry.pack(padx=40, pady=(0, 6), before=self.auth_btn)
-            self.auth_opts_row.pack(fill="x", padx=44, pady=(0, 12), before=self.auth_btn)
-        if mode == "login":
-            self.auth_forgot_link.pack(side="right")
-        else:
-            self.auth_forgot_link.pack_forget()
-        self._apply_google_visibility()
-        self.auth_status.configure(text="")
-        self.auth_pass_entry.delete(0, "end")
-        self.auth_code_entry.delete(0, "end")
-        self.auth_show_pw.deselect()
-        self._toggle_pw_visibility()
-
-    def _toggle_pw_visibility(self):
-        self.auth_pass_entry.configure(show="" if self.auth_show_pw.get() else "•")
-
-    def _apply_google_visibility(self):
-        """Google button only in login/register, and only once Supabase says Google sign-in is on."""
-        if self._google_ready and self._auth_mode in ("login", "register"):
-            if not self.auth_google_btn.winfo_ismapped():
-                self.auth_google_btn.pack(padx=40, pady=(0, 8), after=self.auth_btn)
-        else:
-            self.auth_google_btn.pack_forget()
-
-    def _show_auth_gate(self):
-        self._set_auth_mode("login")
-        self.auth_gate.place(x=0, y=0, relwidth=1, relheight=1)
-        self.auth_gate.lift()
-        self.auth_email_entry.delete(0, "end")
-        self.after(100, self.auth_email_entry.focus)
-
-    def _hide_auth_gate(self):
-        self.auth_gate.place_forget()
-
-    def _init_auth_gate(self):
-        """Açılışta: oturum kayıtlıysa uygulamayı aç (arkada doğrula), değilse giriş ekranını göster."""
-        self._build_auth_gate()
-
-        def check_google():
-            if google_enabled():
-                def reveal():
-                    self._google_ready = True
-                    self._apply_google_visibility()
-                self._ui_call(reveal)
-        threading.Thread(target=check_google, daemon=True, name="MehburAI-GoogleCheck").start()
-        acc = get_account_config()
-        if acc["account_email"] and acc["account_token"]:
-            def verify():
-                if verify_session() is False:      # sunucu "geçersiz" dedi (None = çevrimdışı → izin ver)
-                    clear_account_session()
-                    self._ui_call(lambda: (self._refresh_account_view(), self._show_auth_gate()))
-            threading.Thread(target=verify, daemon=True, name="MehburAI-SessionCheck").start()
-        else:
-            self._show_auth_gate()
-
-    def _auth_submit(self):
-        if self._auth_busy:
-            return
-        mode = self._auth_mode
-        email = self.auth_email_entry.get().strip()
-        password = self.auth_pass_entry.get()
-        warn = lambda t: self.auth_status.configure(text=t, text_color=Theme.STATUS_WARNING)
-        if mode == "forgot":
-            if not email:
-                return warn("⚠️ E-posta gerekli.")
-        elif not email or not password:
-            return warn("⚠️ E-posta ve şifre gerekli.")
-        if mode in ("register", "reset") and len(password) < 8:
-            return warn("⚠️ Şifre en az 8 karakter olmalı.")
-        code = self.auth_code_entry.get().strip()
-        if mode == "reset" and not code:
-            return warn("⚠️ E-postana gelen kodu yaz.")
-        self._auth_busy = True
-        self.auth_btn.configure(state="disabled")
-        self.auth_status.configure(text="Bağlanılıyor...", text_color=Theme.TEXT_SECONDARY)
-
-        def work():
-            if mode == "forgot":
-                data = request_password_reset(email)
-                self._ui_call(lambda: self._on_reset_requested(data))
-                return
-            if mode == "reset":
-                data = confirm_password_reset(email, code, password)
-            else:
-                data = authenticate("register" if mode == "register" else "login", email, password)
-            self._ui_call(lambda: self._on_auth_result(data))
-        threading.Thread(target=work, daemon=True, name="MehburAI-Auth").start()
-
-    def _on_reset_requested(self, data: dict):
-        self._auth_busy = False
-        self.auth_btn.configure(state="normal")
-        if data.get("ok"):
-            self._set_auth_mode("reset")          # step 2: code + new password
-            self.auth_status.configure(text="✅ " + str(data.get("message") or ""),
-                                       text_color=Theme.STATUS_ONLINE)
-            self.auth_code_entry.focus()
-        else:
-            self.auth_status.configure(text="❌ " + str(data.get("message") or "Bir hata oluştu."),
-                                       text_color=Theme.STATUS_OFFLINE)
-
-    def _auth_google(self):
-        if self._auth_busy:
-            return
-        self._auth_busy = True
-        self.auth_btn.configure(state="disabled")
-        self.auth_google_btn.configure(state="disabled")
-        self.auth_status.configure(text="Tarayıcıda Google ile giriş yap, sonra buraya dön...",
-                                   text_color=Theme.TEXT_SECONDARY)
-
-        def work():
-            data = google_login()
-            self._ui_call(lambda: self._on_auth_result(data))
-        threading.Thread(target=work, daemon=True, name="MehburAI-GoogleAuth").start()
-
-    def _on_auth_result(self, data: dict):
-        self._auth_busy = False
-        self.auth_btn.configure(state="normal")
-        self.auth_google_btn.configure(state="normal")
-        if data.get("ok") and data.get("token"):
-            update_account_config(account_email=data.get("email", ""), account_token=data["token"],
-                                  account_refresh_token=data.get("refresh_token", ""))
-            self.auth_pass_entry.delete(0, "end")
-            self._refresh_account_view()
-            self._hide_auth_gate()
-            self.query_entry.focus()
-            return
-        if data.get("ok"):
-            # Kayıt oldu ama e-posta doğrulaması gerekiyor → giriş ekranına dön
-            self._set_auth_mode("login")
-            self.auth_status.configure(text="✅ " + str(data.get("message") or ""),
-                                       text_color=Theme.STATUS_ONLINE)
-            return
-        self.auth_status.configure(text="❌ " + str(data.get("message") or "Bir hata oluştu."),
-                                   text_color=Theme.STATUS_OFFLINE)
 
     # ─────────────────────────────────────────
     # 🎙️ SESLİ SOHBET KARTI
