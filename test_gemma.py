@@ -257,6 +257,34 @@ def test_service():
         server.stop()
     print("  • Çökerse yeniden açılıyor; ekran kartı olmazsa işlemciyle çalışıyor ✓")
 
+    # Bilgisayarda proxy (aracı sunucu) ayarlı olsa bile sorular ona gitmiyor, doğrudan motora gidiyor
+    proxy = _FileServer({})
+    names = ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "NO_PROXY", "no_proxy")
+    saved = {n: os.environ.pop(n) for n in names if n in os.environ}
+    os.environ["HTTP_PROXY"] = proxy.url
+    server = gs.GemmaServer(root, command=[sys.executable, fake])
+    server.START_TIMEOUT = 5
+    try:
+        assert gs.GemmaService(server).ask("gizli soru"), "proxy ayarlıyken Gemma'ya ulaşılamadı"
+        assert proxy.ranges == [], "istek proxy'ye gitti"
+    finally:
+        server.stop()
+        os.environ.pop("HTTP_PROXY", None)
+        os.environ.update(saved)
+        proxy.close()
+    # Kapıyı (port) bizim açtığımız motor değil de başka bir program dinliyorsa soru ona gönderilmiyor
+    stranger = os.path.join(root, "yabanci.py")
+    with open(stranger, "w", encoding="utf-8") as f:
+        f.write("import subprocess, sys\n"
+                f"subprocess.run([sys.executable, {fake!r}] + sys.argv[1:])\n")
+    server = gs.GemmaServer(root, command=[sys.executable, stranger])
+    server.START_TIMEOUT, server._cpu_only = 3, True
+    try:
+        assert gs.GemmaService(server).ask("gizli soru") is None, "soru yabancı programa gitti"
+    finally:
+        server.stop()
+    print("  • Sorular yalnızca bizim motorumuza gidiyor (proxy'ye ya da başka programa değil) ✓")
+
     # Balonlar biçimlendirme işaretlerini göstermiyor: düz yazıya çevriliyor, matematik bozulmuyor
     t = gs.plain_text("## Başlık\n**Kalın** ve *eğik*\n* madde\n- madde 2\n$K = 8$ ve 3 * 4 * 5\n`kod` 2$ ve 5$")
     assert t == "Başlık\nKalın ve eğik\n• madde\n• madde 2\nK = 8 ve 3 * 4 * 5\nkod 2$ ve 5$", t

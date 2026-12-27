@@ -52,6 +52,34 @@ def _kill_with_parent(proc: subprocess.Popen):
     return job
 
 
+def _listener_pids(port: int) -> set:
+    """127.0.0.1:port kapısını dinleyen programların süreç numaraları (öğrenilemezse boş küme)."""
+    get_table = ctypes.windll.iphlpapi.GetExtendedTcpTable
+    size = ctypes.c_ulong(0)
+    buf = None
+    for _ in range(5):                                  # tablo iki çağrı arasında büyüyebilir
+        code = get_table(buf, ctypes.byref(size), False, 2, 3, 0)     # AF_INET, TCP_TABLE_OWNER_PID_LISTENER
+        if code == 0 and buf is not None:
+            break
+        buf = ctypes.create_string_buffer(size.value)
+    else:
+        return set()
+    pids = set()
+    for i in range(int.from_bytes(buf.raw[:4], "little")):
+        row = buf.raw[4 + i * 24: 28 + i * 24]          # durum, adres, kapı, uzak adres, uzak kapı, süreç no
+        if row[4:8] == b"\x7f\x00\x00\x01" and int.from_bytes(row[8:10], "big") == port:
+            pids.add(int.from_bytes(row[20:24], "little"))
+    return pids
+
+
+def _local_request(method: str, url: str, **kwargs) -> requests.Response:
+    """Bilgisayarda proxy (aracı sunucu) ayarlı olsa bile doğrudan motora bağlanır; yoksa
+    sorular ve fotoğraflar proxy'ye giderdi."""
+    with requests.Session() as session:
+        session.trust_env = False
+        return session.request(method, url, allow_redirects=False, **kwargs)
+
+
 class GemmaServer:
     """llama-server sürecinin sahibi. İstekler sırayla işlenir (aynı anda tek cevap)."""
 
@@ -96,8 +124,8 @@ class GemmaServer:
             "-c", str(GemmaConfig.CONTEXT_TOKENS), "-np", "1", "--no-webui"]
         if self._cpu_only:
             cmd += ["--device", "none"]
-        self._proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        proc = self._proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
         try:
             self._job = _kill_with_parent(self._proc)
         except Exception:
@@ -105,7 +133,10 @@ class GemmaServer:
         end = time.monotonic() + self.START_TIMEOUT
         while time.monotonic() < end and self.running:
             try:
-                if requests.get(f"http://127.0.0.1:{self._port}/health", timeout=2).status_code == 200:
+                # Kapıyı gerçekten bizim açtığımız motor mu dinliyor? (başka program araya girmesin)
+                if (_listener_pids(self._port) == {proc.pid}
+                        and _local_request("GET", f"http://127.0.0.1:{self._port}/health",
+                                           timeout=2).status_code == 200):
                     return True
             except requests.RequestException:
                 pass
@@ -166,9 +197,9 @@ class GemmaServer:
             if not self.start():
                 raise requests.ConnectionError("Gemma motoru açılamadı")
             try:
-                return requests.post(f"http://127.0.0.1:{self._port}/v1/chat/completions", json=body,
-                                     headers={"Authorization": f"Bearer {self._key}"},
-                                     timeout=(10, GemmaConfig.READ_TIMEOUT))
+                return _local_request("POST", f"http://127.0.0.1:{self._port}/v1/chat/completions", json=body,
+                                      headers={"Authorization": f"Bearer {self._key}"},
+                                      timeout=(10, GemmaConfig.READ_TIMEOUT))
             finally:
                 self._last_use = time.monotonic()
                 self._arm_idle_timer()

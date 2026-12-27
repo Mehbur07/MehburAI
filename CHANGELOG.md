@@ -8,3 +8,4 @@
 - MehburAI'nin yeni logosu eklendi (pencere, görev çubuğu, tepsi ve kurucu simgesi).
 - Yapay zeka artık bilgisayarın içinde çalışıyor (Gemma): API anahtarı gerekmiyor, kurulum onu kendisi indiriyor.
 - Fotoğraf düzenleme ve Google Arama kaldırıldı; eklenen fotoğrafa soru sorulabiliyor, internetsizken de cevap geliyor.
+- Güvenlik: bilgisayarda proxy ayarlı olsa bile sorular ve fotoğraflar yalnızca bilgisayarın içindeki Gemma'ya gidiyor.
