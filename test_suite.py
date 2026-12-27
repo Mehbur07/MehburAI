@@ -48,7 +48,7 @@ def run_full_validation():
     print("  🤖 MEHBUR AI — FAZ 5 ENTEGRASYON VE DOĞRULAMA TESTLERİ")
     print("=" * 65)
     passed_tests = 0
-    total_tests = 32
+    total_tests = 33
 
     memory = MemoryEngine()
     network = NetworkMonitor()
@@ -2114,6 +2114,33 @@ def run_full_validation():
     assert _bg35.SingleInstance._is_addr_in_use(_e35b) is True
     print("  • Port rezerve (WinError 10013) olsa da MehburAI açılıyor; ikinci açılış mevcut pencereyi öne getiriyor ✓")
     print("  ✅ TEST 35 BAŞARILI: Tek örnek kilidi güvenilir.")
+    passed_tests += 1
+
+    # ─────────────────────────────────────────
+    # TEST 36: Kaldırılan giriş özelliğinden kalan oturum anahtarları siliniyor
+    # ─────────────────────────────────────────
+    print("\n[TEST 36] Eski Oturum Anahtarlarının Temizlenmesi:")
+    import json as _js36
+    import tempfile as _tf36
+    import config as _cfg36
+    _orig36 = (_cfg36.CONFIG_FILE, _cfg36.DB_PATH)
+    _tmp36 = _tf36.mkdtemp()
+    _cfg36.CONFIG_FILE = _os28.path.join(_tmp36, "config.json")
+    _cfg36.DB_PATH = _os28.path.join(_tmp36, "test.db")   # save_config anahtarı buraya da yedekliyor
+    try:
+        _keep36 = {"gemini_api_key": "anahtar", "theme_accent": "#00E5FF"}
+        with open(_cfg36.CONFIG_FILE, "w", encoding="utf-8") as _f36:
+            _js36.dump({**_keep36, "account_email": "a@ornek.com", "account_token": "t",
+                        "account_refresh_token": "r", "account_server_url": "u"}, _f36)
+        assert _cfg36.clear_retired_login() is True
+        with open(_cfg36.CONFIG_FILE, encoding="utf-8") as _f36:
+            assert _js36.load(_f36) == _keep36                # diğer ayarlara dokunulmuyor
+        assert _cfg36.clear_retired_login() is False          # ikinci açılışta yapacak iş yok
+    finally:
+        _cfg36.CONFIG_FILE, _cfg36.DB_PATH = _orig36
+    assert "clear_retired_login()" in _insp26.getsource(_gui.MehburApp.__init__)
+    print("  • Oturum anahtarları siliniyor, diğer ayarlar aynen kalıyor ✓")
+    print("  ✅ TEST 36 BAŞARILI: Eski girişten kalan bilgi durmuyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────

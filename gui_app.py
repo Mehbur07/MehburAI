@@ -53,6 +53,7 @@ from config import (
     THEME_DEFAULT_ACCENT,
     THEME_DEFAULT_BG,
     apply_theme,
+    clear_retired_login,
     Theme,
     derive_theme_colors,
     ensure_app_icon,
@@ -198,6 +199,9 @@ class MehburApp(ctk.CTk):
         self.minsize(Theme.WINDOW_MIN_WIDTH, Theme.WINDOW_MIN_HEIGHT)
         self.configure(fg_color=Theme.BG_DARK)
         self._apply_window_icon()
+
+        # Eski sürümden kalan oturum anahtarları artık hiçbir işe yaramıyor
+        clear_retired_login()
 
         # Çekirdek Servisler
         self.memory = MemoryEngine()

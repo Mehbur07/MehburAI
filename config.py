@@ -212,6 +212,17 @@ def update_sidebar_config(width: int | None = None, collapsed: bool | None = Non
     save_config(config)
 
 
+def clear_retired_login() -> bool:
+    """Kaldırılan giriş özelliğinden kalan oturum anahtarlarını siler (bir şey sildiyse True)."""
+    config = load_config()
+    old = [k for k in config if k.startswith("account_")]
+    for key in old:
+        del config[key]
+    if old:
+        save_config(config)
+    return bool(old)
+
+
 def _hex_to_rgb(h: str):
     h = h.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
