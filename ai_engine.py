@@ -1169,7 +1169,7 @@ class GemmaStatusChecker:
 
 class MathSolver:
     """Basit aritmetik ifadeleri ('125*8-4', '3 artı 5 kaç eder' ...) YEREL
-    olarak çözer — bunun için Gemini'ye gidilmez (gereksiz token/istek israfı).
+    olarak çözer — bunun için Gemma'ya sorulmaz (hesap makinesi hem hızlı hem hatasız).
     'artı/eksi/çarpı/bölü/mod/üzeri' gibi Türkçe işlem sözcüklerini ve
     'kaç eder/nedir' gibi soru eklerini tanır; internet gerektirmez.
 
