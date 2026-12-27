@@ -6,16 +6,15 @@ MehburAI'nin ana zeka modülü. Ağ durumuna göre dinamik olarak:
   1. Selamlaşma Filtresi: Basit selam ve sohbetleri anında yanıtlar.
   2. Çevrimiçi Mod (Online):
      - Wikipedia / Güvenilir kaynaklardan gerçek bilgi özeti çeker.
-     - Google Gemini API ile akıcı ve doğru yanıt üretir.
+     - Bilgisayarın içinde çalışan Gemma ile akıcı yanıt üretir (gemma_service.py).
      - Üretilen her yanıtı otomatik olarak `memory_engine` hafızasına kaydeder.
   3. Çevrimdışı Mod (Offline):
      - Hafızadaki öğrenilmiş bilgileri semantik benzerlikle arar.
      - Eşleşme varsa hafızadaki yanıtı sunar.
-     - Eşleşme yoksa kullanıcıyı nazikçe bilgilendirir.
+     - Eşleşme yoksa Gemma kendi bilgisiyle yanıtlar (kaynak kontrol edilemediğini söyleyerek).
 """
 
 import ast
-import base64
 import difflib
 import json
 import os
@@ -28,30 +27,34 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 import i18n
-from ai_providers import AnthropicService, OpenAIService, detect_provider
-
+import gemma_files
 from config import (
     DATA_DIR,
     FOREIGN_GREETINGS,
     GREETING_PATTERNS,
     PROFANITY_RESPONSE,
     SUPPORTED_LANGUAGES,
-    GeminiConfig,
     get_ai_model,
-    get_api_key,
     get_profanity_config,
     get_response_language,
     model_display_name,
     get_response_language_name,
     localized_greeting,
 )
+from gemma_service import GemmaService
 from memory_engine import MemoryEngine, clean_text, tokenize_and_stem, turkish_lower
 from network_manager import NetworkMonitor
 from reminders import get_reminder_service
 from system_tools import SystemTools
 
 
-NO_GEMINI_APOLOGY = "Gemini'ye bağlanılamadı biraz bekleteceğim için özür dilerim. :("
+NO_GEMMA_NOTE = "🧠 Gemma'nın dosyaları henüz inmedi, şimdilik kaynaktaki metni gösteriyorum (Ayarlar'dan indirebilirsin)."
+GEMMA_NEEDED = "🧠 Bunun için Gemma gerekiyor ama dosyaları henüz inmedi. Ayarlar'dan indirebilirsin."
+GEMMA_READY = "🧠 Gemma hazır: bu bilgisayarın içinde çalışıyor, API anahtarı istemiyor."
+GEMMA_FAILED = "⚠️ Gemma şu an cevap veremedi. Tekrar dener misin?"
+OFFLINE_NOTE = "📡 İnternet yok: bu cevap Gemma'nın kendi bilgisinden geldi, kaynaklardan kontrol edilemedi."
+NO_PHOTO_EDIT = ("🖌️ Fotoğraf düzenleme artık yok: Gemma resimlere bakabiliyor ama onları değiştiremiyor. "
+                 "İstersen ➕ ile bir fotoğraf ekleyip onun hakkında soru sorabilirsin.")
 
 # ─────────────────────────────────────────────
 # Güvenilir Bilgi Kaynakları (Wikipedia / Web)
@@ -332,21 +335,16 @@ class TrustedSourceFetcher:
 
 class NewsCredibilityFilter:
     """
-    MehburAI artık Wikipedia'nın ötesinde, Gemini'nin Google Arama entegrasyonuyla
-    İNTERNETTEKİ TÜM kaynaklardan bilgi çekebiliyor (bkz. GeminiService.
-    generate_grounded_response). Ama bu geniş kapsam, denetimsiz/yanıltıcı kaynak
-    riskini de getirir — bu yüzden kullanıcıya ulaşmadan önce her arama sonucu
-    burada süzülür:
+    Topluluk kaynakları (Reddit, Stack Overflow) denetimsizdir; bu yüzden kullanıcıya
+    ulaşmadan önce her arama sonucu burada süzülür:
       1) Bilinen mizah/parodi/dezenformasyon sitelerini adres bazlı hızlıca eler.
-      2) Kalan kaynakları (varsa) Gemini'ye başlık + etki alanı üzerinden sorup
-         yalan haber/komplo teorisi riski taşıyanları eler.
-    Herhangi bir kaynak elenirse, o aramaya dayanan TÜM yanıt kullanılmaz — AIEngine
-    bunun yerine güvenli Wikipedia+Gemini akışına düşer (bkz. `_process_query_core`).
+      2) Kalan kaynakları Gemma'ya başlık + site üzerinden sorup yalan haber/komplo
+         teorisi riski taşıyanları eler.
     """
 
     # Mizah/parodi (haber gibi görünüp aslında haber olmayan) ya da tekrarlayan
     # dezenformasyon kaynağı olarak yaygın şekilde belgelenmiş etki alanları.
-    # Kapsamlı bir kara liste DEĞİLDİR — ikinci katman olarak Gemini'nin kendi
+    # Kapsamlı bir kara liste DEĞİLDİR — ikinci katman olarak Gemma'nın kendi
     # değerlendirmesiyle (aşağıda) desteklenir.
     _BLOCKLIST_DOMAINS = {
         "theonion.com", "babylonbee.com", "worldnewsdailyreport.com", "empirenews.net",
@@ -375,14 +373,13 @@ class NewsCredibilityFilter:
         return trusted, blocked
 
     @classmethod
-    def _verify_with_gemini(cls, gemini: "GeminiService",
-                             sources: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    def _verify_with_gemma(cls, gemma: GemmaService,
+                            sources: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """
-        Kara listeyi geçen kaynakları Gemini'ye sınıflandırtır. Ağ hatası/anlaşılamayan
-        yanıt durumunda kaynağı GÜVENİLİR sayar (aksi halde her geçici API hatasında
-        tüm arama sonuçları boşa gider ve kullanıcı hiç yanıt alamaz).
+        Kara listeyi geçen kaynakları Gemma'ya sınıflandırtır. Yanıt gelmezse ya da anlaşılamazsa
+        kaynağı GÜVENİLİR sayar (aksi halde her aksaklıkta bütün arama sonuçları boşa gider).
         """
-        if not sources or not get_api_key():
+        if not sources or not gemma.ready:
             return sources, []
         listing = "\n".join(
             f"{i + 1}. Başlık: {s.get('title') or '(başlıksız)'} | Site: {cls.domain_of(s.get('uri', ''))}"
@@ -395,11 +392,7 @@ class NewsCredibilityFilter:
             "Yanıtını YALNIZCA 'NUMARA: ETİKET' biçiminde, her satırda bir kaynak olacak şekilde ver, "
             "başka hiçbir şey yazma.\n\n" + listing
         )
-        payload = {
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {"maxOutputTokens": 512, "temperature": 0},
-        }
-        raw = gemini._stream_call(payload)
+        raw = gemma.ask(prompt, max_tokens=200)
         if not raw:
             return sources, []
         verdicts: Dict[int, str] = {}
@@ -414,11 +407,11 @@ class NewsCredibilityFilter:
         return trusted, blocked
 
     @classmethod
-    def filter_sources(cls, gemini: "GeminiService",
+    def filter_sources(cls, gemma: GemmaService,
                         sources: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         """(güvenilir_kaynaklar, elenen_kaynaklar) döndürür."""
         trusted, blocked1 = cls._quick_screen(sources)
-        trusted2, blocked2 = cls._verify_with_gemini(gemini, trusted)
+        trusted2, blocked2 = cls._verify_with_gemma(gemma, trusted)
         return trusted2, blocked1 + blocked2
 
     @staticmethod
@@ -555,372 +548,18 @@ class CommunitySourceFetcher:
 
 
 # ─────────────────────────────────────────────
-# Google Gemini API Servisi
-# ─────────────────────────────────────────────
-
-class GeminiService:
-    """
-    Google Gemini API ile entegre yanıt üretici.
-
-    Not: Eski `google-generativeai` Python paketi Google tarafından kullanımdan
-    kaldırıldı ve `gemini-2.0-flash` modeli kapatıldı. Ayrıca yeni nesil modellerde
-    klasik `:generateContent` uç noktası uzun süre yanıt vermeden askıda kalabiliyor.
-    Bu yüzden burada doğrudan REST üzerinden `:streamGenerateContent` (SSE) çağrısı
-    yapılır — hızlı, güvenilir ve ekstra bağımlılık gerektirmez (`requests` yeterli).
-    """
-
-    def _build_payload(self, question: str, context: Optional[str]) -> dict:
-        text = question
-        if context:
-            lang_name = get_response_language_name()
-            text = (
-                "Aşağıdaki güvenilir kaynak bilgisini dikkate alarak soruyu yanıtla:\n"
-                f"KAYNAK BİLGİSİ: {context}\n\n"
-                f"SORU: {question}\n\n"
-                f"Lütfen kapsamlı ve ayrıntılı, {lang_name} dilinde ve samimi bir üslupla açıkla "
-                "(kaynak metin başka bir dilde olsa bile yanıtını bu dile çevir). Konu genişse önemli "
-                "yönleri (tanım, tarihçe, özellikler, kullanım alanları vb.) ayrı kısa paragraflarda anlat. "
-                "Markdown işaretleri (*, #, `) kullanma; düz metin yaz."
-            )
-        return {
-            "systemInstruction": {"parts": [{"text": GeminiConfig.get_system_prompt()}]},
-            "contents": [{"role": "user", "parts": [{"text": text}]}],
-            "generationConfig": {
-                "temperature": GeminiConfig.TEMPERATURE,
-                "maxOutputTokens": GeminiConfig.MAX_OUTPUT_TOKENS,
-            },
-        }
-
-    @staticmethod
-    def _parse_sse_stream(response: requests.Response) -> str:
-        """SSE (`data: {...}`) satırlarını birleştirip tam metni döndürür."""
-        parts: List[str] = []
-        for raw in response.iter_lines():
-            if not raw:
-                continue
-            line = raw.decode("utf-8", "replace").strip()
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if not payload or payload == "[DONE]":
-                continue
-            try:
-                data = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            for cand in data.get("candidates", []):
-                for part in cand.get("content", {}).get("parts", []):
-                    if part.get("text"):
-                        parts.append(part["text"])
-        return "".join(parts).strip()
-
-    def generate_response(self, question: str, context: Optional[str] = None) -> Optional[str]:
-        """
-        Metin sohbeti YANITINI üretir. API anahtarı kutusu artık evrensel: anahtarın
-        biçiminden hangi şirkete ait olduğu anlaşılırsa (OpenAI/Anthropic) sohbet o
-        sağlayıcıyla üretilir; Google anahtarı ya da biçimi belirsiz eski/sahte
-        anahtarlarda (geriye dönük uyumluluk) her zamanki Gemini akışı çalışır.
-        Google'a özgü özellikler (arama, görsel, kamera) bundan etkilenmez — onlar
-        hâlâ yalnızca gerçek bir Google anahtarıyla çalışır.
-        Anahtar yoksa veya tüm modeller başarısız olursa None döner.
-        """
-        api_key = get_api_key()
-        if not api_key:
-            return None
-        provider = detect_provider(api_key)
-        if provider == "openai":
-            return OpenAIService.generate_response(api_key, question, context, GeminiConfig.get_system_prompt())
-        if provider == "anthropic":
-            return AnthropicService.generate_response(api_key, question, context, GeminiConfig.get_system_prompt())
-        return self._stream_call(self._build_payload(question, context))
-
-    GROUNDING_COOLDOWN = 3600          # sn — Google Arama kotası dolunca tekrar denemeden önce
-    _grounding_off_until = 0.0
-
-    def generate_grounded_response(self, question: str) -> Optional[Dict[str, Any]]:
-        """
-        Gemini'nin Google Arama entegrasyonuyla (`tools: [google_search]`) yalnızca
-        Wikipedia değil, İNTERNETTEKİ TÜM kaynaklardan araştırıp yanıt üretmesini sağlar.
-        Yanıt her zaman Ayarlar'da seçili dilde döner (kaynaklar başka dilde olsa bile).
-        Dönüş: {"answer": str, "sources": [{"title":..., "uri":...}, ...]} ya da anahtar
-        yoksa/hiçbir model yanıt vermezse None. (Çağıran taraf — bkz. NewsCredibilityFilter —
-        kaynakları kullanıcıya göstermeden önce yalan haber/dezenformasyon süzgecinden geçirir.)
-        """
-        api_key = get_api_key()
-        if not api_key or time.time() < GeminiService._grounding_off_until:
-            return None
-        payload = {
-            "systemInstruction": {"parts": [{"text": GeminiConfig.get_system_prompt()}]},
-            "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "tools": [{"google_search": {}}],
-            "generationConfig": {
-                "temperature": GeminiConfig.TEMPERATURE,
-                "maxOutputTokens": GeminiConfig.MAX_OUTPUT_TOKENS,
-            },
-        }
-        headers = {"Content-Type": "application/json"}
-        timeout = (GeminiConfig.CONNECT_TIMEOUT, GeminiConfig.READ_TIMEOUT)
-        for model in GeminiConfig.FALLBACK_MODELS:
-            url = f"{GeminiConfig.API_BASE}/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
-            try:
-                resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
-                if resp.status_code == 429:
-                    # Google Arama kotası hesap geneli (ücretsiz katmanda çoğu zaman sıfır) — diğer
-                    # modeller de aynı yanıtı verir; bir süre hiç denemeyip her soruda beklemeyelim.
-                    GeminiService._grounding_off_until = time.time() + self.GROUNDING_COOLDOWN
-                    return None
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    continue
-                cand = candidates[0]
-                text = "".join(
-                    p.get("text", "") for p in cand.get("content", {}).get("parts", [])
-                ).strip()
-                if not text:
-                    continue
-                chunks = (cand.get("groundingMetadata") or {}).get("groundingChunks") or []
-                sources: List[Dict[str, str]] = []
-                seen_uris = set()
-                for chunk in chunks:
-                    web = chunk.get("web") or {}
-                    uri = web.get("uri")
-                    if uri and uri not in seen_uris:
-                        seen_uris.add(uri)
-                        sources.append({"title": web.get("title") or uri, "uri": uri})
-                return {"answer": text, "sources": sources}
-            except requests.RequestException:
-                continue
-        return None
-
-    def generate_vision_response(self, prompt: str, image_path: str) -> Optional[str]:
-        """
-        Bir fotoğrafı (jpg) + Türkçe bir istemi Gemini'nin çok kipli (vision)
-        yeteneğine gönderir; görseli yorumlayan bir metin döndürür.
-        Anahtar yoksa, dosya okunamazsa veya tüm modeller başarısız olursa None.
-        """
-        api_key = get_api_key()
-        if not api_key:
-            return None
-        try:
-            with open(image_path, "rb") as f:
-                image_b64 = base64.b64encode(f.read()).decode("ascii")
-        except OSError:
-            return None
-        payload = {
-            "systemInstruction": {"parts": [{"text": GeminiConfig.get_system_prompt()}]},
-            "contents": [{
-                "role": "user",
-                "parts": [
-                    {"text": prompt},
-                    {"inlineData": {"mimeType": "image/jpeg", "data": image_b64}},
-                ],
-            }],
-            "generationConfig": {
-                "temperature": GeminiConfig.TEMPERATURE,
-                "maxOutputTokens": GeminiConfig.MAX_OUTPUT_TOKENS,
-            },
-        }
-        return self._stream_call(payload)
-
-    def generate_image(
-        self, prompt: str, source_image_path: Optional[str] = None
-    ) -> Optional[Tuple[bytes, str]]:
-        """
-        Metinden bir görsel üretir; `source_image_path` verilirse var olan bir
-        görseli isteğe göre DÜZENLER (aynı fotoğrafı yeniden gönderip değişiklik
-        istenir). Hesaptaki görsel üretim modellerini sırayla dener.
-        Döner: (görsel_bayt, mime_type) ya da hiçbiri çalışmazsa None.
-        """
-        self.last_image_error = None      # "quota" (ücretsiz katman kotası) | "other"
-        api_key = get_api_key()
-        if not api_key:
-            return None
-
-        parts: List[dict] = [{"text": prompt}]
-        if source_image_path:
-            try:
-                with open(source_image_path, "rb") as f:
-                    raw = f.read()
-            except OSError:
-                return None
-            ext = os.path.splitext(source_image_path)[1].lower().strip(".")
-            mime_in = {"png": "image/png", "webp": "image/webp"}.get(ext, "image/jpeg")
-            parts.append({"inlineData": {"mimeType": mime_in, "data": base64.b64encode(raw).decode("ascii")}})
-
-        headers = {"Content-Type": "application/json"}
-        timeout = (GeminiConfig.CONNECT_TIMEOUT, GeminiConfig.READ_TIMEOUT)
-        last_error = None
-
-        for model in GeminiConfig.IMAGE_MODELS:
-            payload: dict = {"contents": [{"role": "user", "parts": parts}],
-                             "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}}
-            url = f"{GeminiConfig.API_BASE}/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
-            try:
-                resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
-                if resp.status_code != 200:
-                    last_error = f"{model}: HTTP {resp.status_code} {resp.text[:160]}"
-                    if resp.status_code == 429 and "FreeTier" in resp.text:
-                        # Ücretsiz katmanda görsel modellerine kota YOK — diğer modeller de aynı sonucu verir
-                        self.last_image_error = "quota"
-                        break
-                    continue
-                data = resp.json()
-                for cand in data.get("candidates", []):
-                    for part in cand.get("content", {}).get("parts", []):
-                        inline = part.get("inlineData") or part.get("inline_data")
-                        if inline and inline.get("data"):
-                            img_bytes = base64.b64decode(inline["data"])
-                            mime_out = inline.get("mimeType") or inline.get("mime_type") or "image/png"
-                            return img_bytes, mime_out
-                last_error = f"{model}: görsel içermeyen yanıt"
-            except requests.RequestException as e:
-                last_error = f"{model}: {type(e).__name__} {str(e)[:120]}"
-                continue
-
-        if last_error:
-            self.last_image_error = self.last_image_error or "other"
-            print(f"[GeminiService] Görsel Üretim Hatası: {last_error}")
-        return None
-
-    last_image_error: Optional[str] = None
-
-    def english_image_prompt(self, request: str) -> str:
-        """Türkçe çizim isteğini (Gemini metin modeliyle) kısa, ayrıntılı bir İngilizce görsel istemine çevirir.
-        Metin modeli de yanıt vermezse isteğin kendisi döner."""
-        payload = {"contents": [{"role": "user", "parts": [{"text": (
-            "Aşağıdaki Türkçe görsel isteğini, bir yapay zeka görsel üreticisi için tek cümlelik, "
-            "ayrıntılı bir İNGİLİZCE istemine çevir. Yalnızca istemi yaz, başka hiçbir şey yazma.\n"
-            f"İstek: {request}")}]}],
-            # Düşünen modeller token bütçesinin bir kısmını iç muhakemeye harcar — 120 token yanıtı kesiyordu
-            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.4}}
-        out = (self._stream_call(payload) or "").strip().strip('"')
-        return out[:400] if len(out) >= 12 else request
-
-    def _stream_call(self, payload: dict) -> Optional[str]:
-        """`streamGenerateContent` (SSE) uç noktasını yedek modelleri sırayla
-        deneyerek çağırır; ilk anlamlı yanıtı döndürür."""
-        api_key = get_api_key()
-        if not api_key:
-            return None
-
-        headers = {"Content-Type": "application/json"}
-        timeout = (GeminiConfig.CONNECT_TIMEOUT, GeminiConfig.READ_TIMEOUT)
-
-        last_error = None
-        for model in GeminiConfig.FALLBACK_MODELS:
-            url = (
-                f"{GeminiConfig.API_BASE}/models/{model}:streamGenerateContent"
-                f"?alt=sse&key={urllib.parse.quote(api_key)}"
-            )
-            try:
-                with requests.post(
-                    url, json=payload, headers=headers, timeout=timeout, stream=True
-                ) as resp:
-                    if resp.status_code != 200:
-                        last_error = f"{model}: HTTP {resp.status_code} {resp.text[:160]}"
-                        # 404 = model kapalı, 503 = yoğunluk → sıradaki modeli dene
-                        continue
-                    text = self._parse_sse_stream(resp)
-                    if text:
-                        return text
-                    last_error = f"{model}: boş yanıt"
-            except requests.RequestException as e:
-                last_error = f"{model}: {type(e).__name__} {str(e)[:120]}"
-                continue
-
-        if last_error:
-            print(f"[GeminiService] API Yanıt Hatası: {last_error}")
-        return None
-
-    def test_key(self, api_key: Optional[str] = None) -> Tuple[bool, str]:
-        """
-        Ayarlar'daki 'API'yi Test Et': anahtar kutusu artık evrensel — önce anahtarın
-        BİÇİMİNDEN hangi şirkete ait olduğu tahmin edilir (`detect_provider`) ve mesaj
-        bunu açıkça söyler. OpenAI/Anthropic biçimi net anlaşılırsa o şirketin
-        sunucusunda sınanır; Google anahtarı ya da biçimi belirsiz (eski/sahte test
-        anahtarları dahil) durumlarda aşağıdaki Google akışı çalışır — iki adımda
-        sınar: 1) anahtar Google'da geçerli mi (model listesi), 2) gerçekten yanıt
-        üretiyor mu (çok kısa bir istek). Anahtarı kaydetmez.
-        Döner: (başarılı_mı, kullanıcıya_mesaj — hangi şirketin anahtarı olduğunu içerir).
-        """
-        key = (api_key if api_key is not None else get_api_key() or "").strip()
-        if not key:
-            return False, "API anahtarı girilmemiş."
-        provider = detect_provider(key)
-        if provider == "openai":
-            return OpenAIService.test_key(key)
-        if provider == "anthropic":
-            return AnthropicService.test_key(key)
-        q = urllib.parse.quote(key)
-        try:
-            r = requests.get(f"{GeminiConfig.API_BASE}/models?key={q}",
-                             timeout=(GeminiConfig.CONNECT_TIMEOUT, 15.0))
-        except requests.RequestException as e:
-            return False, f"Gemini'ye bağlanılamadı ({type(e).__name__}) — internet/güvenlik duvarını kontrol et."
-        if r.status_code in (400, 401, 403):
-            return False, "API anahtarı geçersiz ya da yetkisiz — anahtarı Google AI Studio'dan yeniden kopyala."
-        if r.status_code == 429:
-            return False, "Anahtar geçerli ama istek/kota sınırına takıldı (HTTP 429) — biraz sonra tekrar dene."
-        if r.status_code != 200:
-            return False, f"Beklenmeyen yanıt: HTTP {r.status_code}"
-
-        payload = {
-            "contents": [{"role": "user", "parts": [{"text": "Sadece 'tamam' yaz."}]}],
-            # Düşünen modeller bütçenin bir kısmını iç muhakemeye harcar; 32 token boş yanıt döndürüyordu
-            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0},
-        }
-        last = ""
-        for model in GeminiConfig.FALLBACK_MODELS:
-            t1 = time.time()
-            try:
-                with requests.post(
-                    f"{GeminiConfig.API_BASE}/models/{model}:streamGenerateContent?alt=sse&key={q}",
-                    json=payload, timeout=(GeminiConfig.CONNECT_TIMEOUT, 25.0), stream=True,
-                ) as resp:
-                    if resp.status_code == 200 and self._parse_sse_stream(resp):
-                        return True, (f"🟦 Bu bir Google Gemini anahtarı — anahtar geçerli ve yanıt veriyor "
-                                      f"(model: {model}, {time.time() - t1:.1f} sn).")
-                    last = f"{model}: HTTP {resp.status_code}"
-            except requests.RequestException as e:
-                last = f"{model}: {type(e).__name__}"
-        return False, (f"Anahtar geçerli ama hiçbir model yanıt üretmedi ({last}). "
-                       "Kota/model erişimini kontrol et.")
-
-    def quick_check(self) -> Tuple[bool, str]:
-        """API anahtarının canlı çalışıp çalışmadığını kısa bir istekle test eder."""
-        api_key = get_api_key()
-        if not api_key:
-            return False, "API anahtarı girilmemiş."
-        try:
-            resp = requests.get(
-                f"{GeminiConfig.API_BASE}/models?key={urllib.parse.quote(api_key)}",
-                timeout=(GeminiConfig.CONNECT_TIMEOUT, 20.0),
-            )
-            if resp.status_code == 200:
-                return True, "Gemini API anahtarı geçerli ve aktif."
-            if resp.status_code in (401, 403):
-                return False, "API anahtarı geçersiz veya yetkisiz."
-            return False, f"Beklenmeyen durum: HTTP {resp.status_code}"
-        except requests.RequestException as e:
-            return False, f"Bağlantı hatası: {type(e).__name__}"
-
-
-# ─────────────────────────────────────────────
 # 👁️ Kamera + Görsel Anlama (Vision)
 # ─────────────────────────────────────────────
 
 class VisionAssistant:
     """
     Kamerayla ilgili doğal dil isteklerini algılar; bilgisayarın web kamerasından
-    bir kare yakalayıp Gemini'nin görsel anlama yeteneğiyle yanıtlar:
+    bir kare yakalayıp Gemma'nın görsel anlama yeteneğiyle yanıtlar (kare bilgisayardan çıkmaz):
       • "kafama / kafa şekline hangi tıraş yakışır?" → saç/tıraş modeli önerisi
       • "elimde ne var?" / "elimdeki ne?"            → eldeki nesneyi tanır, marka/model tahmin eder
 
     GUI sohbeti ve yerel sesli sohbet — ikisi de `AIEngine.process_query` üzerinden geçtiği için otomatik
-    çalışır. Gemini API anahtarı + internet + OpenCV + kamera gerektirir.
+    çalışır. Gemma + OpenCV + kamera gerektirir; internet gerekmez.
     """
 
     _HAIRCUT_RE = re.compile(
@@ -966,13 +605,10 @@ class VisionAssistant:
         return None
 
     @classmethod
-    def handle(cls, kind: str, gemini: "GeminiService") -> str:
-        """Kamerayla bir kare yakalar, Gemini vision ile yorumlar, Türkçe yanıt döndürür."""
-        if not get_api_key():
-            return (
-                "👁️ Bu özellik (kamerayla görsel analiz) için bir Gemini API "
-                "anahtarı gerekiyor. Lütfen **Ayarlar** bölümünden bir anahtar girin."
-            )
+    def handle(cls, kind: str, gemma: GemmaService) -> str:
+        """Kamerayla bir kare yakalar, Gemma ile yorumlar, yanıt döndürür."""
+        if not gemma.ready:
+            return GEMMA_NEEDED
         try:
             from security_guard import CameraCapture
         except Exception:
@@ -984,7 +620,7 @@ class VisionAssistant:
             return "⚠️ Web kamerasından görüntü alınamadı (kamera yok / kullanımda / erişim izni yok)."
 
         try:
-            answer = gemini.generate_vision_response(cls._PROMPTS[kind], path)
+            answer = gemma.describe_image(cls._PROMPTS[kind], path)
         finally:
             try:
                 os.remove(path)
@@ -992,21 +628,19 @@ class VisionAssistant:
                 pass
 
         if not answer:
-            return "⚠️ Görüntüyü şu an analiz edemedim (Gemini'ye erişilemedi). Tekrar dener misin?"
+            return GEMMA_FAILED
         return answer.strip()
 
 
 # ─────────────────────────────────────────────
-# 🎨 Görsel Stüdyosu (metinden görsel üretme + var olan görseli düzenleme)
+# 🎨 Görsel Stüdyosu (metinden görsel çizme)
 # ─────────────────────────────────────────────
 
 class ImageStudio:
     """
-    "Bana mutlu bir aile çiz" gibi isteklerle sıfırdan görsel üretir; ➕
-    butonuyla bir fotoğraf eklenip "bunu daha kaliteli yap" dendiğinde o
-    fotoğrafı düzenler. GUI ve sesli sohbette aynı şekilde
-    çalışır (AIEngine.process_query üzerinden). Gemini API anahtarı + internet
-    + hesapta aktif bir görsel üretim modeli gerektirir.
+    "Bana mutlu bir aile çiz" gibi isteklerle sıfırdan görsel çizer. İsteğin metni Gemma ile
+    İngilizceye çevrilip ücretsiz Pollinations servisine gönderilir (internet gerekir).
+    Fotoğraf düzenleme yoktur; düzenleme istekleri yalnızca tanınıp açıklama gösterilir.
     """
 
     # "resim/resmi/resmini", "fotoğraf/fotoğrafı/fotoğrafını" gibi Türkçe ek
@@ -1022,6 +656,16 @@ class ImageStudio:
         r"\bçiz\b|\bciz\b|\bçizer\s*misin\b|" + _PIC_WORD + r"\s*(çiz|ciz|yap|oluştur|olustur|üret|uret)"
     )
 
+    # Fotoğraf ekliyken "bunu daha kaliteli yap" da düzenleme isteğidir (resim sözcüğü geçmese bile)
+    _BARE_EDIT_RE = re.compile(
+        r"düzenle|duzenle|iyileştir|iyilestir|kaliteli\s+(yap|hale)|netleştir|rötuş|rotus|"
+        r"(arka\s*plan\w*|bunu|rengini)\s.{0,30}(değiştir|degistir|sil|kaldır|kaldir)")
+
+    @classmethod
+    def wants_change(cls, text: str) -> bool:
+        """Eklenmiş bir fotoğrafın değiştirilmesi (ya da ondan yeni resim yapılması) mı isteniyor?"""
+        return cls.detect_intent(text) is not None or bool(cls._BARE_EDIT_RE.search(turkish_lower(text or "")))
+
     @classmethod
     def detect_intent(cls, text: str) -> Optional[str]:
         """Metin görsel isteği mi? 'edit' | 'generate' | None döndürür."""
@@ -1034,7 +678,7 @@ class ImageStudio:
             return "generate"
         return None
 
-    # Ücretsiz, anahtarsız yedek üretici (yalnızca SIFIRDAN çizim için; fotoğraf düzenlemez).
+    # Ücretsiz, anahtarsız çizim servisi.
     # Not: çizim isteğinin METNİ bu üçüncü taraf servise gider — fotoğraf/kişisel veri gönderilmez.
     FREE_GENERATOR_URL = "https://image.pollinations.ai/prompt/"
     FREE_GENERATOR_NAME = "Pollinations"
@@ -1055,35 +699,11 @@ class ImageStudio:
         return None
 
     @classmethod
-    def handle(
-        cls, kind: str, prompt: str, gemini: "GeminiService",
-        source_image_path: Optional[str] = None,
-    ) -> Tuple[Optional[str], str]:
-        """Görseli üretir/düzenler, diske kaydeder. (dosya_yolu, mesaj) döndürür."""
-        if not get_api_key():
-            return None, (
-                "🎨 Görsel oluşturma/düzenleme için bir Gemini API anahtarı gerekiyor. "
-                "Lütfen Ayarlar bölümünden bir anahtar girin."
-            )
-
-        result = gemini.generate_image(
-            prompt, source_image_path=source_image_path if kind == "edit" else None
-        )
-        used_free = False
-        if not result and kind == "generate":
-            # Gemini görsel üretemedi (çoğunlukla ücretsiz katmanda görsel kotası yok) → ücretsiz yedek
-            result = cls._free_generate(gemini.english_image_prompt(prompt))
-            used_free = result is not None
-
+    def handle(cls, prompt: str, gemma: GemmaService) -> Tuple[Optional[str], str]:
+        """Görseli çizdirir, diske kaydeder. (dosya_yolu, mesaj) döndürür."""
+        result = cls._free_generate(gemma.english_image_prompt(prompt))
         if not result:
-            if getattr(gemini, "last_image_error", None) == "quota":
-                why = ("Gemini anahtarın ücretsiz katmanda ve Google bu katmanda görsel modellerine "
-                       "kota vermiyor (HTTP 429). Google AI Studio'da faturalandırmayı açarsan çalışır.")
-            else:
-                why = "Gemini görsel modeline şu an ulaşılamadı ya da geçici bir sorun oluştu."
-            extra = " (Fotoğraf düzenleme yalnızca Gemini görsel modeliyle yapılabiliyor.)" if kind == "edit" else \
-                    " Ücretsiz yedek üretici de yanıt vermedi, biraz sonra tekrar dene."
-            return None, f"🎨 Şu an görsel üretemedim — {why}{extra}"
+            return None, "🎨 Şu an çizemedim: internetteki ücretsiz çizim servisi yanıt vermedi. Biraz sonra tekrar dene."
 
         img_bytes, mime = result
         ext = ".png" if "png" in mime else (".webp" if "webp" in mime else ".jpg")
@@ -1096,10 +716,7 @@ class ImageStudio:
         except OSError:
             return None, "⚠️ Görsel oluşturuldu ama diske kaydedilemedi."
 
-        caption = "🎨 İşte isteğin, efendim!" if kind == "generate" else "✨ Fotoğrafı düzenledim, işte sonucu:"
-        if used_free:
-            caption += (f"\n(Gemini görsel kotası kapalı olduğu için ücretsiz {cls.FREE_GENERATOR_NAME} "
-                        "ile çizildi.)")
+        caption = i18n.t("🎨 İşte isteğin! (İnternetteki ücretsiz Pollinations servisiyle çizildi.)")
         return path, caption
 
 
@@ -1529,58 +1146,25 @@ class RudeFlavor:
 
 
 # ─────────────────────────────────────────────
-# Gemini API Durum Kontrolcüsü
+# Gemma Durum Kontrolcüsü
 # ─────────────────────────────────────────────
 
-class GeminiStatusChecker:
-    """Gemini API durumunu ve anahtar geçerliliğini kontrol eder."""
+class GemmaStatusChecker:
+    """"gemma aktif mi" / "gemini çalışıyor mu" gibi durum sorularını yanıtlar."""
+
+    _RE = re.compile(r"\bgem(ma|ini)\w*( api\w*)? (aktif|açık|acik|çalışıyor|calisiyor|durumu|bağlı|bagli|hazır|hazir)")
+
+    @classmethod
+    def is_status_query(cls, text: str) -> bool:
+        return bool(cls._RE.search(clean_text(text)))
 
     @staticmethod
-    def is_gemini_query(text: str) -> bool:
-        """Kullanıcının Gemini durumunu sorup sormadığını anlar."""
-        cleaned = clean_text(text)
-        gemini_triggers = [
-            "gemini aktif mi", "gemini aktifmi", "gemini api aktif mi",
-            "gemini apisi aktif mi", "gemini apisi aktifmi", "gemini açık mı",
-            "gemini acik mi", "gemini çalışıyor mu", "gemini calisiyor mu",
-            "gemini durumu", "gemini api durumu", "gemini bağlı mı", "gemini bagli mi",
-            "gemini aktif", "gemini calisiyormu", "gemini açıkmı", "gemini acikmi"
-        ]
-        return any(tr in cleaned for tr in gemini_triggers)
-
-    @staticmethod
-    def get_status_reply() -> str:
-        """
-        API anahtarını inceler:
-        - Google Gemini Studio (AIzaSy...), Vertex AI / Cloud (AQ....) veya geçerli Google anahtarı ise -> 'Gemini aktif'
-        - Eğer boşsa veya başka bir sağlayıcıya aitse (OpenAI: sk-, Groq: gsk_, vb.) -> 'Gemini aktif değil'
-        """
-        key = get_api_key()
-        if not key or not isinstance(key, str) or not key.strip():
-            return "Gemini aktif değil"
-
-        cleaned_key = key.strip()
-
-        # Başka yapay zeka sağlayıcılarına ait prefixler
-        other_providers_prefixes = ["sk-", "gsk_", "sk-ant-", "hf_", "co-", "pplx-"]
-        if any(cleaned_key.startswith(p) for p in other_providers_prefixes):
-            return "Gemini aktif değil"
-
-        # Google Gemini API formatları: AIzaSy..., AQ...., ya29.... veya 20+ karakter uzunluğunda geçerli token
-        if (
-            cleaned_key.startswith("AIza") or
-            cleaned_key.startswith("AQ.") or
-            cleaned_key.startswith("AQ_") or
-            cleaned_key.startswith("ya29") or
-            (len(cleaned_key) >= 20 and not any(cleaned_key.startswith(p) for p in other_providers_prefixes))
-        ):
-            return "Gemini aktif"
-        else:
-            return "Gemini aktif değil"
+    def get_status_reply(gemma: GemmaService) -> str:
+        return GEMMA_READY if gemma.ready else GEMMA_NEEDED
 
 
 # ─────────────────────────────────────────────
-# 🔢 Yerel Matematik Çözücü (Gemini'ye sormadan, token israf etmeden)
+# 🔢 Yerel Matematik Çözücü (Gemma'ya sormadan, anında ve hatasız)
 # ─────────────────────────────────────────────
 
 class MathSolver:
@@ -1681,23 +1265,22 @@ class KnowledgeTranslator:
     """
     🌐 Hafızaya kaydedilen her bilgiyi (soru + cevap) arka planda diğer BÜTÜN dillere çevirir;
     böylece çevrimdışıyken hangi dilde sorulursa sorulsun bulunur ve seçili dilde cevaplanır.
-    Kullanıcıyı bekletmez (ayrı iş parçacığı). Gemini yanıt vermezse kayıt 'bekliyor' kalır ve
-    bir sonraki kayıtta eksik diller yeniden denenir.
+    Kullanıcıyı bekletmez: yalnızca bir süredir soru gelmediyse ve güçlü bir ekran kartı varsa
+    çalışır, her dil ayrı istektir (araya soru girerse sonraki dil bekler). Gemma yanıt vermezse
+    kayıt 'bekliyor' kalır ve bir sonraki kayıtta eksik diller yeniden denenir.
     """
 
-    # Ücretsiz Gemini katmanı model başına günde yalnızca ~20 istek veriyor — her kayıt TEK
-    # istekte bütün dillere çevrilir (eksik kalan diller bir sonraki denemede tamamlanır).
-    GROUP = 9
+    IDLE_BEFORE = 60.0      # sn — son sorudan bu kadar sonra çalışmaya başlar
     MAX_ROWS_PER_RUN = 20
 
-    def __init__(self, memory: MemoryEngine, gemini: "GeminiService"):
-        self.memory, self.gemini = memory, gemini
+    def __init__(self, memory: MemoryEngine, gemma: GemmaService, idle_for=lambda: float("inf")):
+        self.memory, self.gemma, self._idle_for = memory, gemma, idle_for
         self.enabled = True
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
 
     def kick(self) -> None:
-        if not self.enabled or not get_api_key():
+        if not self.enabled or not self.gemma.ready or not gemma_files.has_fast_gpu():
             return
         with self._lock:
             if self._thread and self._thread.is_alive():
@@ -1719,8 +1302,10 @@ class KnowledgeTranslator:
         have = self.memory.translated_langs(row["id"])
         targets = [c for c in SUPPORTED_LANGUAGES if c != row["lang"] and c not in have]
         got: Dict[str, Tuple[str, str]] = {}
-        for i in range(0, len(targets), self.GROUP):
-            part = self._translate(row["question"], row["answer"], targets[i:i + self.GROUP])
+        for lang in targets:
+            while self._idle_for() < self.IDLE_BEFORE:
+                time.sleep(2)
+            part = self._translate(row["question"], row["answer"], [lang])
             if not part:
                 break
             got.update(part)
@@ -1739,10 +1324,7 @@ class KnowledgeTranslator:
             + json.dumps(names, ensure_ascii=False)
             + f"\n\nQUESTION:\n{question}\n\nANSWER:\n{answer}"
         )
-        payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                   "generationConfig": {"temperature": 0.2, "maxOutputTokens": 16384,
-                                        "responseMimeType": "application/json"}}
-        raw = self.gemini._stream_call(payload) or ""
+        raw = self.gemma.ask(prompt, max_tokens=4096, temperature=0.2, as_json=True) or ""
         try:
             data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
         except ValueError:
@@ -1759,7 +1341,7 @@ class KnowledgeTranslator:
 class AIEngine:
     """
     MehburAI Ana Zeka Motoru.
-    Ağ durumunu, belleği, Gemini'yi ve güvenilir kaynakları koordine eder.
+    Ağ durumunu, belleği, Gemma'yı ve güvenilir kaynakları koordine eder.
     """
 
     def __init__(
@@ -1769,9 +1351,10 @@ class AIEngine:
     ):
         self.memory = memory_engine or MemoryEngine()
         self.network = network_monitor or NetworkMonitor()
-        self.gemini = GeminiService()
-        self.translator = KnowledgeTranslator(self.memory, self.gemini)
-        self.last_activity = time.time()   # kullanıcının son sorusu — boşta öğrenme için
+        self.gemma = GemmaService()
+        self.last_activity = time.time()   # kullanıcının son sorusu — boşta öğrenme ve çeviri için
+        self.translator = KnowledgeTranslator(self.memory, self.gemma,
+                                              idle_for=lambda: time.time() - self.last_activity)
 
     def remember(self, question: str, answer: str, source: str) -> None:
         """Hafızaya (seçili dilde) kaydeder ve arka planda bütün dillere çevirtir."""
@@ -1801,8 +1384,8 @@ class AIEngine:
         self.last_activity = time.time()
         result = self._process_query_core(user_query, conversation_id, file_context)
         result.setdefault("model", model_display_name())
-        # MehburAI'nin sabit (Gemini'nin üretmediği) cevapları seçili dile çevrilir; sözlükte
-        # olmayan metin (Gemini yanıtı, Wikipedia metni…) olduğu gibi kalır.
+        # MehburAI'nin sabit (Gemma'nın üretmediği) cevapları seçili dile çevrilir; sözlükte
+        # olmayan metin (Gemma yanıtı, Wikipedia metni…) olduğu gibi kalır.
         if isinstance(result.get("answer"), str):
             result["answer"] = i18n.t(result["answer"])
         self.last_activity = time.time()
@@ -1840,6 +1423,8 @@ class AIEngine:
                 "source": "empty",
                 "learned": False,
             }
+
+        think = get_ai_model() == "pro"          # Pro cevaptan önce düşünür
 
         mood = "normal"
         if cid:
@@ -1893,24 +1478,16 @@ class AIEngine:
         # (➕ butonuyla eklenen .txt/.md/.csv/... bir dosyanın içeriğine dayanarak yanıtlar.)
         if file_context and file_context.get("kind") == "text" and file_context.get("text"):
             fname = file_context.get("name", "dosya")
-            is_online = self.network.check_now()
-            api_key = get_api_key()
-            if not (is_online and api_key):
-                if not api_key:
-                    answer = (
-                        f"📎 '**{fname}**' dosyasını okudum ama içeriğini analiz edebilmem için "
-                        "bir Gemini API anahtarı gerekiyor. **Ayarlar**'dan anahtar girip tekrar sorabilirsin."
-                    )
-                else:
-                    answer = f"📡 '**{fname}**' dosyası hakkında yanıt vermek için internet gerekiyor."
-                source = "file_no_key" if not api_key else "file_offline"
+            is_online = self.network.is_online
+            if not self.gemma.ready:
+                answer, source = GEMMA_NEEDED, "file_no_gemma"
             else:
                 context_text = (
                     f"Kullanıcının sohbete eklediği '{fname}' adlı dosyanın içeriği:\n"
                     f"---\n{file_context['text']}\n---\n"
-                    "Yanıtını YALNIZCA bu dosya içeriğine dayanarak, Türkçe ve net biçimde ver."
+                    "Yanıtını YALNIZCA bu dosya içeriğine dayanarak, net biçimde ver."
                 )
-                answer = self.gemini.generate_response(query, context=context_text)
+                answer = self.gemma.generate_response(query, context=context_text, think=think)
                 if not answer:
                     answer = f"📎 '{fname}' dosyasını okudum ama şu an yanıt üretemedim, tekrar dener misin?"
                 source = f"📎 {fname}"
@@ -1918,31 +1495,32 @@ class AIEngine:
             log("mehbur", answer, is_online, source=source)
             return {"answer": answer, "is_online": is_online, "source": source, "learned": False}
 
-        # 0-D. ADIM: 🎨 Görsel Oluşturma / Düzenleme
-        # ("bana mutlu bir aile çiz" → üretim; ➕ ile fotoğraf ekleyip "bunu daha
-        #  kaliteli yap" → düzenleme). GUI ve sesli sohbette aynı şekilde çalışır.
+        # 0-D. ADIM: 🖼️ Eklenmiş fotoğraf hakkında soru ("bunda ne var?") — Gemma resme bakar.
         has_image_attachment = bool(file_context and file_context.get("kind") == "image")
         img_kind = ImageStudio.detect_intent(query)
-
-        if img_kind == "edit" and not has_image_attachment:
+        if has_image_attachment or img_kind == "edit":
             is_online = self.network.is_online
-            answer = "🖌️ Düzenlemek istediğin fotoğrafı önce ➕ butonuyla ekle, sonra bu isteği tekrar yaz."
-            log("user", query, is_online)
-            log("mehbur", answer, is_online, source="image_studio")
-            return {"answer": answer, "is_online": is_online, "source": "🎨 Görsel Stüdyosu", "learned": False}
+            fname = file_context.get("name", "görsel") if has_image_attachment else None
+            if img_kind == "edit" or ImageStudio.wants_change(query):
+                answer = NO_PHOTO_EDIT
+            elif not self.gemma.ready:
+                answer = GEMMA_NEEDED
+            else:
+                answer = self.gemma.describe_image(query, file_context.get("path", "")) or GEMMA_FAILED
+            log("user", f"{query}  [📎 {fname}]" if fname else query, is_online)
+            log("mehbur", answer, is_online, source="vision")
+            return {"answer": answer, "is_online": is_online,
+                    "source": f"🖼️ {fname}" if fname else "🎨 Görsel Stüdyosu", "learned": False}
 
-        if has_image_attachment or img_kind == "generate":
+        # 0-E. ADIM: 🎨 Çizim ("bana mutlu bir aile çiz"). GUI ve sesli sohbette aynı şekilde çalışır.
+        if img_kind == "generate":
             is_online = self.network.check_now()
             image_path = None
-            fname = file_context.get("name", "görsel") if has_image_attachment else None
             if not is_online:
-                answer = "📡 Görsel oluşturma/düzenleme internet bağlantısı gerektirir; şu an çevrimdışısınız."
+                answer = "📡 Resim çizmek için internet gerekiyor; şu an çevrimdışısın."
             else:
-                kind = "edit" if has_image_attachment else "generate"
-                src_path = file_context.get("path") if has_image_attachment else None
-                image_path, answer = ImageStudio.handle(kind, query, self.gemini, source_image_path=src_path)
-            tag = f"  [📎 {fname}]" if has_image_attachment else ""
-            log("user", f"{query}{tag}", is_online)
+                image_path, answer = ImageStudio.handle(query, self.gemma)
+            log("user", query, is_online)
             log("mehbur", answer, is_online, source="image_studio")
             result: Dict[str, Any] = {
                 "answer": answer, "is_online": is_online,
@@ -1983,16 +1561,16 @@ class AIEngine:
                 "learned": False,
             }
 
-        # 3. ADIM: Gemini Aktiflik / API Durumu Kontrolü
-        if GeminiStatusChecker.is_gemini_query(query):
+        # 3. ADIM: Gemma durumu ("gemma aktif mi")
+        if GemmaStatusChecker.is_status_query(query):
             is_online = self.network.is_online
-            reply = GeminiStatusChecker.get_status_reply()
+            reply = GemmaStatusChecker.get_status_reply(self.gemma)
             log("user", query, is_online)
-            log("mehbur", reply, is_online, source="gemini_status")
+            log("mehbur", reply, is_online, source="gemma_status")
             return {
                 "answer": reply,
                 "is_online": is_online,
-                "source": "Gemini API Kontrolü",
+                "source": "Gemma",
                 "learned": False,
             }
 
@@ -2001,11 +1579,8 @@ class AIEngine:
         # buradan geçtiği için otomatik çalışır.
         vision_kind = VisionAssistant.detect_intent(query)
         if vision_kind:
-            is_online = self.network.check_now()
-            if not is_online:
-                answer = "📡 Bu özellik internet bağlantısı gerektirir; şu an çevrimdışısınız."
-            else:
-                answer = VisionAssistant.handle(vision_kind, self.gemini)
+            is_online = self.network.is_online
+            answer = VisionAssistant.handle(vision_kind, self.gemma)
             log("user", query, is_online)
             log("mehbur", answer, is_online, source="vision")
             return {
@@ -2016,7 +1591,7 @@ class AIEngine:
             }
 
         # 3-C. ADIM: 🔢 Yerel Matematik ("125*8-4", "3 artı 5 kaç eder" ...) —
-        # Gemini'ye SORULMAZ (gereksiz token israfı); internet gerekmez, çevrimdışı
+        # Gemma'ya SORULMAZ (hesap makinesi hem hızlı hem hatasız); internet gerekmez, çevrimdışı
         # da çalışır. GUI ve sesli sohbet buradan geçtiği için otomatik.
         math_expr = MathSolver.detect(query)
         if math_expr:
@@ -2042,34 +1617,14 @@ class AIEngine:
             # Kullanıcı mesajını kaydet
             log("user", query, True)
 
-            # 🧠 Seçili MehburAI modeli hangi kaynaklara bakılacağını belirler:
-            #   • Pro        → bakabildiği her yer (Gemini + Google Arama ile tüm web); arama
-            #                  kullanılamazsa Flash'ın kaynaklarına düşer.
+            # 🧠 Seçili MehburAI modeli:
+            #   • Pro        → Flash'ın kaynakları + Gemma cevaptan önce düşünür
             #   • Flash      → bilinen kaynaklar: Wikipedia + Reddit (+ teknik sorularda Stack Overflow)
             #   • Flash-Lite → yalnızca güvenilir kaynak: Wikipedia
-            # Her durumda web/topluluk kaynakları kullanıcıya ulaşmadan "yalan haber süzgeci"nden
-            # (NewsCredibilityFilter) geçer.
+            # Topluluk kaynakları kullanıcıya ulaşmadan "yalan haber süzgeci"nden geçer.
             model = get_ai_model()
 
-            # Pro: Google Arama sonucu — yanıt kaynakları harmanladığı için, kaynaklardan biri
-            # bile yalan haber şüphesi taşıyorsa arama sonucunun TAMAMI atılır.
-            if model == "pro":
-                grounded = self.gemini.generate_grounded_response(query)
-                if grounded and grounded.get("sources"):
-                    trusted, blocked = NewsCredibilityFilter.filter_sources(self.gemini, grounded["sources"])
-                    grounded = None if blocked else {**grounded, "sources": trusted}
-
-                if grounded and grounded.get("answer"):
-                    answer = grounded["answer"]
-                    source_tag = "gemini"
-                    if grounded.get("sources"):
-                        answer = f"{answer.rstrip()}\n\n{NewsCredibilityFilter.source_footer(grounded['sources'])}"
-                        source_tag = "gemini+web"
-                    self.remember(query, answer, source_tag)
-                    log("mehbur", answer, True, source=source_tag)
-                    return {"answer": answer, "is_online": True, "source": source_tag, "learned": True}
-
-            # Wikipedia (tüm modeller): önce Ayarlar'daki yanıt dilinin Wikipedia'sı — Gemini de
+            # Wikipedia (tüm modeller): önce Ayarlar'daki yanıt dilinin Wikipedia'sı — Gemma
             # çalışmazsa ham metin en azından seçili dilde olur (yoksa Türkçe Wikipedia'ya düşülür).
             # Ürünlerde özellikler + eleştirmen değerlendirmesi; gerekirse İngilizce madde.
             is_product = TrustedSourceFetcher.is_product_query(query)
@@ -2078,13 +1633,13 @@ class AIEngine:
             if not wiki_data and resp_lang != "tr":
                 wiki_data = TrustedSourceFetcher.search_wikipedia(query, lang="tr", product=is_product)
 
-            # Flash (ve arama yapamayan Pro): bilinen topluluk kaynakları. Yalan haber şüphesi
+            # Flash ve Pro: bilinen topluluk kaynakları. Yalan haber şüphesi
             # taşıyan gönderi TEK TEK elenir — yanıt bağlamına hiç girmez.
             community: List[Dict[str, str]] = []
             if model in ("flash", "pro"):
                 found = CommunitySourceFetcher.search(query)
                 if found:
-                    community, _ = NewsCredibilityFilter.filter_sources(self.gemini, found)
+                    community, _ = NewsCredibilityFilter.filter_sources(self.gemma, found)
 
             context_parts = []
             tags = []
@@ -2096,10 +1651,9 @@ class AIEngine:
                 tags.append(" + ".join(sorted({"Reddit" if s["site"].startswith("Reddit") else "Stack Overflow"
                                                for s in community})))
             context_text = "\n\n".join(context_parts) or None
-            source_tag = "gemini + " + " + ".join(tags) if tags else "gemini"
+            source_tag = "gemma + " + " + ".join(tags) if tags else "gemma"
 
-            # Gemini API ile yanıt üret
-            answer = self.gemini.generate_response(query, context=context_text)
+            answer = self.gemma.generate_response(query, context=context_text, think=think)
             footers = []
             if wiki_data:
                 footers.append(TrustedSourceFetcher.source_footer(wiki_data))
@@ -2108,7 +1662,7 @@ class AIEngine:
             if answer and footers:
                 answer = answer.rstrip() + "\n\n" + "\n\n".join(footers)
 
-            # Eğer Gemini API anahtarı yoksa veya hata verdiyse kaynak metinleri doğrudan kullan
+            # Gemma hazır değilse veya hata verdiyse kaynak metinleri doğrudan kullan
             if not answer:
                 if wiki_data and wiki_data.get("extract"):
                     answer = f"{wiki_data['extract']}\n\n" + "\n\n".join(footers)
@@ -2119,33 +1673,18 @@ class AIEngine:
                     ) + "\n\n" + CommunitySourceFetcher.source_footer(community)
                     source_tag = tags[-1]
                 else:
-                    api_key = get_api_key()
-                    if not api_key:
-                        answer = (
-                            "⚠️ Gemini API Anahtarı Bulunamadı!\n\n"
-                            "Wikipedia'da bu soruyla ilgili bir sonuç bulamadım. "
-                            "Çevrim içi arama ve akıllı yapay zeka yanıtları için lütfen "
-                            "Ayarlar bölümünden Google Gemini API anahtarınızı giriniz.\n"
-                            "(API anahtarı olmadan Wikipedia ve hafızadaki kayıtlı "
-                            "bilgiler çalışır.)"
-                        )
-                        source_tag = "system_no_key"
-                    else:
-                        answer = (
-                            "Bu soruyla ilgili güvenilir bir bilgi kaynağına ulaşılamadı. "
-                            "Lütfen soruyu farklı kelimelerle sormayı deneyin."
-                        )
-                        source_tag = "unknown"
+                    answer = GEMMA_FAILED if self.gemma.ready else GEMMA_NEEDED
+                    source_tag = "unknown"
 
             # Otomatik Öğrenme: Geçerli yanıtları hemen hafızaya kaydet ("Eğer bu soru sorulursa bu cevabı ver")
             learned = False
-            if source_tag not in ["system_no_key", "unknown", "empty"]:
+            if source_tag != "unknown":
                 self.remember(query, answer, source_tag)
                 learned = True
 
-            # Gemini API anahtarı girilmemişse yanıtın en başına özür notu (hafızaya notsuz kaydedildi)
-            if not get_api_key():
-                answer = f"{i18n.t(NO_GEMINI_APOLOGY)}\n\n{answer}"
+            # Gemma dosyaları inmemişse yanıtın en başına not (hafızaya notsuz kaydedildi)
+            if learned and not self.gemma.ready:
+                answer = f"{i18n.t(NO_GEMMA_NOTE)}\n\n{answer}"
 
             # Sohbet kaydını yap
             log("mehbur", answer, True, source=source_tag)
@@ -2182,7 +1721,12 @@ class AIEngine:
                     "matched_question": match["question"],
                 }
             else:
-                # Hafızada henüz yok!
+                # Hafızada yok → Gemma internetsiz de cevap verebilir (kaynaksız olduğu için kaydedilmez)
+                answer = self.gemma.generate_response(query, think=think)
+                if answer:
+                    answer = f"{answer}\n\n{i18n.t(OFFLINE_NOTE)}"
+                    log("mehbur", answer, False, source="gemma")
+                    return {"answer": answer, "is_online": False, "source": "gemma", "learned": False}
                 offline_msg = (
                     "📡 **Şu anda çevrimdışısınız.**\n\n"
                     "Bu sorunun cevabı henüz yerel hafızamda kayıtlı değil. "
@@ -2218,7 +1762,7 @@ if __name__ == "__main__":
     ai = AIEngine()
 
     print(f"\n[Ağ Durumu]: {ai.network.status_text}")
-    print(f"[Gemini API Durumu]: {'Anahtar Kayıtlı' if get_api_key() else 'Anahtar Yok (Wikipedia / Yedek Mod Aktif)'}")
+    print(f"[Gemma]: {'hazır' if ai.gemma.ready else 'dosyaları eksik (yalnızca Wikipedia)'}")
 
     test_prompts = [
         "Merhaba MehburAI, nasılsın?",

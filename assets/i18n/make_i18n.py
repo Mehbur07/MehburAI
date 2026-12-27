@@ -7,8 +7,8 @@ Arayüz çeviri sözlüklerini (assets/i18n/<dil>.json) üretir / günceller.
 
 Kaynak kodda ekrana giden Türkçe yazıları (text=, placeholder_text=, pencere başlıkları,
 mesaj kutuları, MehburAI'nin sabit cevapları) AST ile toplar; f-string'ler '{}' yer
-tutuculu kalıba dönüşür. Eksikleri Gemini ile çevirir (geliştiricinin yerel anahtarı —
-sözlükler depoya/pakete girer, anahtar girmez). Var olan çeviriler korunur.
+tutuculu kalıba dönüşür. Eksikleri bu bilgisayardaki Gemma ile çevirir. Var olan
+çeviriler korunur.
 """
 
 import ast
@@ -16,13 +16,12 @@ import json
 import os
 import re
 import sys
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, ROOT)
 
-from config import AI_MODELS, SUPPORTED_LANGUAGES, GeminiConfig, get_api_key  # noqa: E402
+from config import AI_MODELS, SUPPORTED_LANGUAGES  # noqa: E402
 
 UI_FILES = ("gui_app.py", "jarvis_overlay.py")
 REPLY_FILES = ("ai_engine.py", "system_tools.py")
@@ -94,9 +93,16 @@ def extract() -> set:
                 _collect(n.args[0], found)
     for m in AI_MODELS.values():
         found.add(m["desc"])
-    from ai_engine import NO_GEMINI_APOLOGY
+    # Gemma indirilirken Ayarlar'da görünen durum ve hata yazıları
+    for n in ast.walk(ast.parse(open(os.path.join(ROOT, "gemma_files.py"), encoding="utf-8").read())):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "on_status":
+            _collect(n.args[0], found)
+        elif isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call) and n.exc.args:
+            _collect(n.exc.args[0], found)
+    import ai_engine
     from config import PROFANITY_RESPONSE, THEME_ACCENTS, THEME_BACKGROUNDS
-    found.update({NO_GEMINI_APOLOGY, PROFANITY_RESPONSE, "Özel renk…"})
+    found.update({ai_engine.NO_GEMMA_NOTE, ai_engine.GEMMA_NEEDED, ai_engine.GEMMA_READY, ai_engine.GEMMA_FAILED,
+                  ai_engine.OFFLINE_NOTE, ai_engine.NO_PHOTO_EDIT, PROFANITY_RESPONSE, "Özel renk…"})
     found.update(THEME_ACCENTS)            # açılır menüdeki renk adları
     found.update(THEME_BACKGROUNDS)
     return {s for s in found if s.strip()}
@@ -111,37 +117,22 @@ PROMPT = (
     "You translate the user interface of a Turkish desktop AI assistant called MehburAI into {lang}.\n"
     "Return ONLY a JSON object mapping every given Turkish string (exactly as given, as the key) to its "
     "{lang} translation. Rules: keep emojis, symbols, line breaks, markdown (**, `) and every '{{}}' "
-    "placeholder exactly (same count, same order); keep the names MehburAI, Gemini, Telegram, Wikipedia, "
+    "placeholder exactly (same count, same order); keep the names MehburAI, Gemma, Wikipedia, "
     "Reddit, JARVIS, Pro, Flash, Flash-Lite untranslated; keep it short like UI text; use the informal "
     "'you' where the source uses 'sen'.\n\nStrings (JSON list):\n{items}"
 )
 
 
-def translate_batch(items, lang_name, api_key):
-    import requests
-    payload = {"contents": [{"role": "user", "parts": [{"text": PROMPT.format(
-        lang=lang_name, items=json.dumps(items, ensure_ascii=False))}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 16384,
-                             "responseMimeType": "application/json"}}
-    last = None
-    for attempt in range(4):
-        for model in GeminiConfig.FALLBACK_MODELS:
-            try:
-                r = requests.post(f"{GeminiConfig.API_BASE}/models/{model}:generateContent?key={api_key}",
-                                  json=payload, timeout=(10, 180))
-                if r.status_code != 200:
-                    last = f"{model} HTTP {r.status_code}"
-                    continue
-                parts = r.json()["candidates"][0]["content"]["parts"]
-                text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-                data = json.loads(text[text.find("{"): text.rfind("}") + 1])
-                return {k: v for k, v in data.items()
-                        if k in items and isinstance(v, str) and v.count("{}") == k.count("{}")}
-            except Exception as e:           # noqa: BLE001
-                last = f"{model} {type(e).__name__}"
-        time.sleep(5 * (attempt + 1))
-    print(f"    ! çeviri başarısız: {last}")
-    return {}
+def translate_batch(items, lang_name, gemma):
+    raw = gemma.ask(PROMPT.format(lang=lang_name, items=json.dumps(items, ensure_ascii=False)),
+                    max_tokens=6000, temperature=0.2, as_json=True) or ""
+    try:
+        data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
+    except ValueError:
+        print("    ! çeviri başarısız")
+        return {}
+    return {k: v for k, v in data.items()
+            if k in items and isinstance(v, str) and v.count("{}") == k.count("{}")}
 
 
 def main():
@@ -149,7 +140,8 @@ def main():
     items = extract()
     strings, templates = split(items)
     print(f"{len(strings)} yazı + {len(templates)} kalıp bulundu.")
-    api_key = get_api_key()
+    from gemma_service import GemmaService
+    gemma = GemmaService()
     total_missing = 0
     only = [a.split("=", 1)[1] for a in sys.argv if a.startswith("--lang=")]
     for code, lang_name in SUPPORTED_LANGUAGES.items():
@@ -168,14 +160,14 @@ def main():
         print(f"  {code}: {len(missing)} eksik")
         if check_only or not missing:
             continue
-        if not api_key:
-            sys.exit("Gemini API anahtarı yok (Ayarlar'dan girilmeli).")
-        for i in range(0, len(missing), 40):
-            chunk = missing[i:i + 40]
-            got = translate_batch(chunk, lang_name, api_key)
+        if not gemma.ready:
+            sys.exit("Gemma'nın dosyaları eksik (MehburAI > Ayarlar'dan indirilmeli).")
+        for i in range(0, len(missing), 10):
+            chunk = missing[i:i + 10]
+            got = translate_batch(chunk, lang_name, gemma)
             for k, v in got.items():
                 data["templates" if "{}" in k else "strings"][k] = v
-            print(f"    {code}: {min(i + 40, len(missing))}/{len(missing)} ({len(got)} çevrildi)")
+            print(f"    {code}: {min(i + 10, len(missing))}/{len(missing)} ({len(got)} çevrildi)")
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=True)
     return total_missing

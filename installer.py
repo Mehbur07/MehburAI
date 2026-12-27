@@ -4,6 +4,7 @@
 Çevrimiçi kurucu: küçük bir .exe'dir; çalışınca uygulamanın tüm dosyalarını
 (`MehburAI-payload.zip`) GitHub Releases'ten indirip kurar. (Derlemeye bir
 payload.zip gömülmüşse — çevrimdışı sürüm — indirmeden onu kullanır.)
+Sonra yapay zekayı (Gemma) MehburAI klasörünün içine, `data/gemma`ya indirir.
 """
 
 import os
@@ -17,6 +18,8 @@ import urllib.error
 import urllib.request
 import zipfile
 from tkinter import ttk
+
+import gemma_files
 
 APP_NAME = "MehburAI"
 EXE_NAME = "MehburAI.exe"
@@ -106,12 +109,12 @@ def is_update() -> bool:
 # başına göre bir özelliğe eşlenir (ilk eşleşen kazanır); eşleşmeyenler "temel sistem".
 BASE_FEATURE = "Temel sistem dosyaları (uygulamanın çalışması için)"
 FEATURES = [
-    ("Yapay zeka beyni (sohbet, internetten araştırma, yalan haber süzgeci)",
+    ("MehburAI programı (sohbet, internetten araştırma, yalan haber süzgeci)",
      ("mehburai.exe",)),
     ("Sesli komut (\"Hey Mehbur\" ve konuşarak yazma)", ("vosk/", "data/models/")),
     ("Mikrofon ve ses çalma", ("_sounddevice_data/", "_soundfile_data/")),
     ("Kamera ve görsel anlama", ("cv2/",)),
-    ("Resim çizme, fotoğraf düzenleme ve ekran görüntüsü", ("pil/",)),
+    ("Resim çizme ve ekran görüntüsü", ("pil/",)),
     ("Arayüz ve renk değiştirme", ("customtkinter/", "_tkinter", "tcl", "_tcl_data/", "_tk_data/",
                                    "libtommath")),
     ("Logo ve simgeler", ("assets/",)),
@@ -303,6 +306,34 @@ def install(on_status, on_progress, on_feature=None) -> None:
                 pass
 
 
+GEMMA_FEATURE = "Gemma yapay zekası (API anahtarı istemez, bu bilgisayarda çalışır)"
+
+
+def install_gemma(on_status, on_progress) -> bool:
+    """Gemma'yı MehburAI klasörüne indirir; zaten varsa hiçbir şey yapmaz (False döner)."""
+    folder = os.path.join(INSTALL_DIR, "data", "gemma")
+    if gemma_files.installed_model(folder):
+        return False
+    t0 = time.monotonic()
+    first = None
+
+    def progress(done, total):
+        nonlocal first
+        if first is None:
+            first = done                               # önceki kurulumdan kalan yarım dosya hıza sayılmaz
+        left = None
+        if done > first:
+            left = remaining_seconds(time.monotonic() - t0, (done - first) / max(1, total - first), min_elapsed=4.0)
+        on_status(f"Gemma indiriliyor… {done / 1e9:.2f} / {total / 1e9:.2f} GB"
+                  f"  •  tahmini kalan süre: {format_eta(left)}\n"
+                  "(Büyük bir dosya; internet kopsa da kaldığı yerden devam eder)")
+        on_progress(done / total)
+
+    model = gemma_files.choose_model(*gemma_files.detect_hardware())
+    gemma_files.install(folder, model, on_status, progress)
+    return True
+
+
 class SetupWindow(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -339,11 +370,25 @@ class SetupWindow(tk.Tk):
         self.features.configure(state="disabled")
 
     def _run(self):
+        def status(t):
+            self.after(0, lambda: self.status.configure(text=t))
+
+        def progress(f):
+            self.after(0, lambda: self.bar.configure(value=f))
+
+        def feature(name):
+            self.after(0, lambda: self._add_feature(name))
+
         try:
-            install(lambda t: self.after(0, lambda: self.status.configure(text=t)),
-                    lambda f: self.after(0, lambda: self.bar.configure(value=f)),
-                    lambda name: self.after(0, lambda: self._add_feature(name)))
-            self.after(0, self._done)
+            install(status, progress, feature)
+            try:
+                if install_gemma(status, progress):
+                    feature(GEMMA_FEATURE)
+                problem = None
+            except Exception as e:                     # MehburAI kuruldu; Gemma sonra da indirilebilir
+                log_error(e)
+                problem = str(e)
+            self.after(0, lambda: self._done(problem))
         except Exception as e:
             # Mesaj ŞİMDİ hazırlanır: `e`, except bloğundan çıkınca silinir — lambda sonradan
             # çalışınca NameError verip hatayı hiç göstermiyordu (pencere '%10'da donmuş kalıyordu).
@@ -351,11 +396,16 @@ class SetupWindow(tk.Tk):
             log_error(e)
             self.after(0, lambda: self.status.configure(text=msg, fg="#ff5252"))
 
-    def _done(self):
-        self.status.configure(text="Kurulum tamamlandı — masaüstüne kısayol eklendi, MehburAI başlatılıyor…")
+    def _done(self, gemma_problem=None):
+        if gemma_problem:
+            self.status.configure(fg="#ffb74d", text=(
+                f"MehburAI kuruldu ama Gemma eksik kaldı: {gemma_problem}\n"
+                "MehburAI'de Ayarlar > 'Gemma'yı İndir' düğmesiyle kaldığı yerden devam edebilirsin."))
+        else:
+            self.status.configure(text="Kurulum tamamlandı — masaüstüne kısayol eklendi, MehburAI başlatılıyor…")
         exe = os.path.join(INSTALL_DIR, EXE_NAME)
         subprocess.Popen([exe], cwd=INSTALL_DIR, creationflags=NO_WINDOW)
-        self.after(4000, self.destroy)     # listenin okunabilmesi için biraz açık kalır
+        self.after(20000 if gemma_problem else 4000, self.destroy)     # yazı okunabilsin diye biraz açık kalır
 
 
 if __name__ == "__main__":

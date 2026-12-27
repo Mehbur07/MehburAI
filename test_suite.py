@@ -9,7 +9,7 @@ Tüm sistem bileşenlerini otomatik olarak test eder:
   4. Çevrim İçi Bilgi Arama & Otomatik Hafızaya Kaydetme
   5. Çevrim Dışı Semantik Bellek Eşleştirmesi (Farklı cümle kalıpları)
   6. Çevrim Dışı Bilinmeyen Soru Ayrımı
-  7. Gemini API Anahtarı Ayarları & Konfigürasyon
+  7. Gemma'nın Durumu ("gemma aktif mi")
   8. Küfür / Hakaret Algılama (yazım hatası toleranslı)
   9. Genişletilmiş Bilgisayar Erişimi (program açma, dosya/klasör, ses, parlaklık, güç)
 """
@@ -33,9 +33,7 @@ from ai_engine import (
 from config import (
     APP_VERSION,
     PROFANITY_RESPONSE,
-    get_api_key,
     get_profanity_config,
-    set_api_key,
     update_profanity_config,
 )
 from memory_engine import MemoryEngine
@@ -43,12 +41,35 @@ from network_manager import NetworkMonitor
 from system_tools import SystemTools
 
 
+class FakeGemma:
+    """Gerçek modeli açmadan Gemma'nın yerine geçer: verilen cevabı döndürür, sorulanları saklar."""
+
+    def __init__(self, answer=None, verdict=None, ready=True):
+        self.ready, self.answer, self.verdict = ready, answer, verdict
+        self.calls = []
+
+    def generate_response(self, question, context=None, think=False):
+        self.calls.append(("sohbet", question, context, think))
+        return self.answer
+
+    def describe_image(self, prompt, image_path):
+        self.calls.append(("resim", prompt, image_path))
+        return self.answer
+
+    def ask(self, prompt, **k):
+        self.calls.append(("soru", prompt))
+        return self.verdict
+
+    def english_image_prompt(self, request):
+        return "a cat"
+
+
 def run_full_validation():
     print("=" * 65)
     print("  🤖 MEHBUR AI — FAZ 5 ENTEGRASYON VE DOĞRULAMA TESTLERİ")
     print("=" * 65)
     passed_tests = 0
-    total_tests = 34
+    total_tests = 36
 
     memory = MemoryEngine()
     network = NetworkMonitor()
@@ -59,8 +80,11 @@ def run_full_validation():
     import ai_engine as _ae0
     _real_community_search = _ae0.CommunitySourceFetcher.search
     _ae0.CommunitySourceFetcher.search = classmethod(lambda cls, q: [])
-    # Hafıza kayıtları testlerde arka planda gerçek Gemini ile çevrilmesin (TEST 30'da sahteyle sınanır)
+    # Hafıza kayıtları testlerde arka planda gerçek Gemma ile çevrilmesin (TEST 30'da sahteyle sınanır)
     ai.translator.enabled = False
+    # Bu bilgisayarda gerçek Gemma kurulu olabilir: testler onu hiç açmaz, dosyaları yokmuş gibi başlar
+    _no_gemma = FakeGemma(ready=False)
+    ai.gemma = _no_gemma
 
     # ─────────────────────────────────────────
     # TEST 1: Ağ Bağlantı Kontrolü (Cloudflare 1.1.1.1)
@@ -152,34 +176,18 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 7: Gemini Aktiflik Durum Kontrolü
+    # TEST 7: Gemma'nın Durumu
     # ─────────────────────────────────────────
-    print("\n[TEST 7] Gemini Aktiflik Durum Kontrolü:")
-    from config import get_api_key, remove_api_key, set_api_key
-    initial_user_key = get_api_key()
-
-    remove_api_key()
-    res_nokey = ai.process_query("gemini aktif mi")
-    print(f"  • Anahtar Yokken 'gemini aktif mi' -> '{res_nokey['answer']}'")
-    assert res_nokey['answer'] == "Gemini aktif değil"
-
-    set_api_key("sk-non-gemini-fake-api-key-1234567890")
-    res_wrongkey = ai.process_query("gemini aktif mi")
-    print(f"  • Farklı API Girildiğinde -> '{res_wrongkey['answer']}'")
-    assert res_wrongkey['answer'] == "Gemini aktif değil"
-
-    set_api_key("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-    res_validkey = ai.process_query("gemini aktif mi")
-    print(f"  • Gemini API Girildiğinde -> '{res_validkey['answer']}'")
-    assert res_validkey['answer'] == "Gemini aktif"
-
-    # Kullanıcının orijinal anahtarını geri yükle
-    if initial_user_key:
-        set_api_key(initial_user_key)
-    else:
-        remove_api_key()
-
-    print("  ✅ TEST 7 BAŞARILI: Gemini API kontrolü hatasız çalışıyor.")
+    print("\n[TEST 7] Gemma'nın Durumu:")
+    import ai_engine as _ae7
+    for _q7 in ("gemma aktif mi", "Gemma hazır mı?", "gemini aktif mi"):
+        ai.gemma = _no_gemma
+        assert ai.process_query(_q7)["answer"] == _ae7.GEMMA_NEEDED, _q7
+        ai.gemma = FakeGemma()
+        assert ai.process_query(_q7)["answer"] == _ae7.GEMMA_READY, _q7
+    ai.gemma = _no_gemma
+    assert not _ae7.GemmaStatusChecker.is_status_query("gemma nedir")
+    print("  ✅ TEST 7 BAŞARILI: Gemma'nın hazır olup olmadığını doğru söylüyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -568,20 +576,8 @@ def run_full_validation():
     assert VisionAssistant.detect_intent("elimdeki şeyi tanıyabilir misin") == "object"
     assert VisionAssistant.detect_intent("bugün hava nasıl") is None
 
-    # API anahtarı yokken güvenli, açıklayıcı bir mesajla döner (kamerayı ASLA denemez).
-    # Bu makinede gerçek bir anahtar kayıtlı olabileceğinden geçici olarak kaldırılıp
-    # test sonunda geri yüklenir (TEST 7'deki gibi).
-    from config import get_api_key as _get_key17, remove_api_key as _remove_key17, set_api_key as _set_key17
-    _saved_key17 = _get_key17()
-    _remove_key17()
-    try:
-        no_key_msg = VisionAssistant.handle("object", ai.gemini)
-    finally:
-        if _saved_key17:
-            _set_key17(_saved_key17)
-        else:
-            _remove_key17()
-    assert "API anahtarı" in no_key_msg or "Gemini" in no_key_msg, no_key_msg
+    # Gemma'nın dosyaları yokken kamerayı ASLA açmaz, ne yapılacağını söyler
+    assert VisionAssistant.handle("object", _no_gemma) == _ae7.GEMMA_NEEDED
     print("  • 'kafama ne tıraş yakışır' / 'elimde ne var' niyetleri doğru algılanıyor ✓")
 
     print("  ✅ TEST 16 BAŞARILI: Mikrofon butonu ve görsel anlama hazır.")
@@ -599,35 +595,27 @@ def run_full_validation():
     assert ImageStudio.detect_intent("bugün hava nasıl") is None
     print("  • 'bana ... çiz' → generate, 'fotoğrafı ... düzenle' → edit niyeti doğru ✓")
 
-    # 18b. API anahtarı yokken ImageStudio.handle güvenli mesajla döner (Gemini'ye asla gitmez).
-    # Bu makinede gerçek bir anahtar kayıtlı olabileceğinden geçici olarak kaldırılıp geri yüklenir.
-    from config import get_api_key as _gk18, remove_api_key as _rk18, set_api_key as _sk18
-    _saved18 = _gk18()
-    _rk18()
-    try:
-        img_path, img_msg = ImageStudio.handle("generate", "bir kedi çiz", ai.gemini)
-    finally:
-        (_sk18(_saved18) if _saved18 else _rk18())
-    assert img_path is None and ("API anahtarı" in img_msg or "Gemini" in img_msg), img_msg
+    # 18b. Ekli METİN dosyası: Gemma yoksa açıklayıcı mesaj, varsa dosyanın içeriği Gemma'ya gösteriliyor
+    _txt18 = {"name": "not.txt", "kind": "text", "text": "MehburAI test notu."}
+    fres = ai.process_query("bu dosyada ne var", file_context=_txt18)
+    assert fres["source"] == "file_no_gemma" and fres["answer"] == _ae7.GEMMA_NEEDED, fres
+    ai.gemma = FakeGemma("Bir test notu.")
+    fres = ai.process_query("bu dosyada ne var", file_context=_txt18)
+    assert fres["answer"] == "Bir test notu." and "MehburAI test notu." in ai.gemma.calls[0][2]
 
-    # 18c. process_query — ekli METİN dosyası hakkında soru (anahtar yokken açıklayıcı mesaj)
-    _saved18b = _gk18()
-    _rk18()
-    try:
-        fres = ai.process_query(
-            "bu dosyada ne var", file_context={"name": "not.txt", "kind": "text", "text": "MehburAI test notu."}
-        )
-    finally:
-        (_sk18(_saved18b) if _saved18b else _rk18())
-    assert fres["source"] == "file_no_key", fres["source"]
-    assert "API anahtarı" in fres["answer"]
-
-    # 18d. process_query — ekli görsel OLMADAN "düzenle" isteği → önce ➕ ile ekle der
-    eres = ai.process_query("bu fotoğrafı daha kaliteli yap")
-    assert eres["source"] == "🎨 Görsel Stüdyosu"
-    assert "➕" in eres["answer"]
-    assert "image_path" not in eres
-    print("  • Anahtar yokken/ekli dosya yokken güvenli, açıklayıcı yanıtlar dönüyor (kamera/Gemini asla tetiklenmiyor) ✓")
+    # 18c. Ekli fotoğraf: soru sorulursa Gemma resme bakıyor; değiştirme istenirse dürüstçe "yok" diyor
+    _pic18 = {"name": "kedi.jpg", "kind": "image", "path": "C:/yok/kedi.jpg"}
+    ai.gemma = FakeGemma("Bir kedi görüyorum.")
+    fres = ai.process_query("bunda ne var?", file_context=_pic18)
+    assert fres["answer"] == "Bir kedi görüyorum." and ai.gemma.calls == [("resim", "bunda ne var?", "C:/yok/kedi.jpg")]
+    for _q18 in ("bunu daha kaliteli yap", "arka planı sil", "bu fotoğrafı düzenle"):
+        ai.gemma = FakeGemma("x")
+        fres = ai.process_query(_q18, file_context=_pic18)
+        assert fres["answer"] == _ae7.NO_PHOTO_EDIT and not ai.gemma.calls and "image_path" not in fres, _q18
+    ai.gemma = _no_gemma
+    assert ai.process_query("bunda ne var?", file_context=_pic18)["answer"] == _ae7.GEMMA_NEEDED
+    assert ai.process_query("bu fotoğrafı daha kaliteli yap")["answer"] == _ae7.NO_PHOTO_EDIT
+    print("  • Dosya ve fotoğraf hakkında soruları Gemma cevaplıyor; fotoğraf düzenlemenin kalktığı söyleniyor ✓")
 
     # 18e. GUI'de ➕ dosya ekleme bileşenleri mevcut
     for m in ("_pick_attachment", "_validate_attachment", "_clear_attachment", "_attach_image_preview"):
@@ -738,38 +726,27 @@ def run_full_validation():
     _va.resume(); assert not _va._paused.is_set()
     print("  • Bas-konuş (Dictation) hata yolu + uyandırma dinleyicisi duraklat/devam çalışıyor ✓")
 
-    # 19f. Gemini anahtarı girilmemişse yanıtın en başında özür notu (yalnızca gösterimde; hafızaya notsuz)
-    from ai_engine import NO_GEMINI_APOLOGY as _apology
-    from config import get_api_key as _gk19, remove_api_key as _rk19, set_api_key as _sk19
-    _saved_key19 = _gk19()
+    # 19f. Gemma'nın dosyaları inmemişse yanıtın başında not (yalnızca gösterimde; hafızaya notsuz)
     _orig_wiki19 = TrustedSourceFetcher.search_wikipedia
-    _orig_gem19 = ai.gemini.generate_response
-    _orig_grounded19 = ai.gemini.generate_grounded_response
     TrustedSourceFetcher.search_wikipedia = classmethod(
         lambda cls, q, lang="tr", product=False: {"title": "X", "extract": "Wikipedia özeti.", "source": "Wikipedia (X)",
                                                    "url": "https://tr.wikipedia.org/wiki/X", "truncated": False})
-    # 🌐 Tüm-kaynak arama (Google Arama entegrasyonu) burada sahte None dönsün — bu blok
-    # eski Wikipedia+generate_response yedek akışını test ediyor, gerçek ağ çağrısı istemiyor.
-    ai.gemini.generate_grounded_response = lambda *a, **k: None
     try:
         if network.check_now():
-            _rk19()
-            ai.gemini.generate_response = lambda *a, **k: None
-            _nk = ai.process_query("kuantum dolanıklık deneyi nedir zzq")
-            assert _nk["answer"].startswith(_apology + "\n\n"), _nk["answer"][:80]
-            assert _apology not in memory.search_knowledge("kuantum dolanıklık deneyi nedir zzq")["answer"]
-            _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-            ai.gemini.generate_response = lambda *a, **k: "Gemini yanıtı."
-            _wk = ai.process_query("kuantum dolanıklık deneyi nedir zzq")
-            assert _apology not in _wk["answer"] and _wk["answer"].startswith("Gemini yanıtı.")
-            print("  • Gemini anahtarı yokken yanıtın başında özür notu var, anahtar varken yok ✓")
+            _q19 = "kuantum dolanıklık deneyi nedir zzq"
+            _nk = ai.process_query(_q19)
+            assert _nk["answer"].startswith(_ae7.NO_GEMMA_NOTE + "\n\nWikipedia özeti."), _nk["answer"][:80]
+            assert _ae7.NO_GEMMA_NOTE not in memory.search_knowledge(_q19)["answer"]
+            ai.gemma = FakeGemma("Gemma yanıtı.")
+            _wk = ai.process_query(_q19)
+            assert _wk["answer"].startswith("Gemma yanıtı.") and "wiki/X" in _wk["answer"], _wk["answer"]
+            assert "Wikipedia özeti." in ai.gemma.calls[-1][2]
+            print("  • Gemma yokken başta not + Wikipedia metni; varken Gemma kaynağı okuyup cevaplıyor ✓")
         else:
-            print("  • (Çevrimdışı — özür notu testi atlandı)")
+            print("  • (Çevrimdışı — Gemma notu testi atlandı)")
     finally:
         TrustedSourceFetcher.search_wikipedia = _orig_wiki19
-        ai.gemini.generate_response = _orig_gem19
-        ai.gemini.generate_grounded_response = _orig_grounded19
-        (_sk19(_saved_key19) if _saved_key19 else _rk19())
+        ai.gemma = _no_gemma
 
     # 19g. Ağ denetimi: 1.1.1.1:53 kesik olsa bile diğer hedeflerden biri açıksa çevrimiçi; tanı listesi döner
     import threading
@@ -787,52 +764,20 @@ def run_full_validation():
     assert _nm._check_connection() is False and not any(r["ok"] for r in _nm.diagnose()) and _nm.is_online is False
     print("  • Ağ denetimi Cloudflare+Google hedeflerini paralel deniyor; biri açıksa çevrimiçi, tanı listesi dönüyor ✓")
 
-    # 19h. Gemini API testi (anahtarsız/ geçersiz/ geçerli yanıtları — ağ çağrıları sahte)
+    # 19h. Çizim: ücretsiz servisle çiziliyor; servis cevap vermezse açıkça söylüyor
     import ai_engine as _ae19
-    _g19 = _ae19.GeminiService()
-    assert _g19.test_key("") == (False, "API anahtarı girilmemiş.")
-    _orig_get, _orig_post = _ae19.requests.get, _ae19.requests.post
-    try:
-        _ae19.requests.get = lambda *a, **k: type("R", (), {"status_code": 400, "text": ""})()
-        _ok, _msg = _g19.test_key("bozuk-anahtar")
-        assert not _ok and "geçersiz" in _msg
-        _ae19.requests.get = lambda *a, **k: type("R", (), {"status_code": 200, "text": ""})()
-
-        class _SSE:
-            status_code = 200
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-            def iter_lines(self): return [b'data: {"candidates":[{"content":{"parts":[{"text":"tamam"}]}}]}']
-        _ae19.requests.post = lambda *a, **k: _SSE()
-        _ok, _msg = _g19.test_key("gecerli-anahtar")
-        assert _ok and "yanıt veriyor" in _msg
-    finally:
-        _ae19.requests.get, _ae19.requests.post = _orig_get, _orig_post
-    print("  • 'API'yi Test Et': boş / geçersiz / geçerli anahtar doğru mesajlarla sınanıyor ✓")
-
-    # 19i. Görsel: Gemini kotası yoksa (429) ücretsiz yedekle çiziyor; düzenleme dürüst hata veriyor
-    class _QuotaGemini:
-        last_image_error = "quota"
-        def generate_image(self, prompt, source_image_path=None): return None
-        def english_image_prompt(self, request): return "a cat"
-    _saved_key19b = _gk19()
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
     _orig_free = _ae19.ImageStudio._free_generate
     try:
-        _ae19.ImageStudio._free_generate = classmethod(lambda cls, p: (b"\\xff\\xd8fake-jpeg", "image/jpeg"))
-        _path, _cap = _ae19.ImageStudio.handle("generate", "bana kedi çiz", _QuotaGemini())
+        _ae19.ImageStudio._free_generate = classmethod(lambda cls, p: (b"\xff\xd8fake-jpeg", "image/jpeg"))
+        _path, _cap = _ae19.ImageStudio.handle("bana kedi çiz", FakeGemma())
         assert _path and _path.endswith(".jpg") and "Pollinations" in _cap
         _os19.remove(_path)
-        _p2, _m2 = _ae19.ImageStudio.handle("edit", "düzenle", _QuotaGemini(), source_image_path="x.png")
-        assert _p2 is None and "429" in _m2 and "faturalandırma" in _m2
         _ae19.ImageStudio._free_generate = classmethod(lambda cls, p: None)
-        _p3, _m3 = _ae19.ImageStudio.handle("generate", "bana kedi çiz", _QuotaGemini())
-        assert _p3 is None and "yedek üretici de yanıt vermedi" in _m3
+        _p3, _m3 = _ae19.ImageStudio.handle("bana kedi çiz", FakeGemma())
+        assert _p3 is None and "yanıt vermedi" in _m3
     finally:
         _ae19.ImageStudio._free_generate = _orig_free
-        (_sk19(_saved_key19b) if _saved_key19b else _rk19())
-    assert "gemini-2.0-flash-preview-image-generation" not in _cfg19.GeminiConfig.IMAGE_MODELS
-    print("  • Görsel: Gemini kotası yokken ücretsiz yedekle çiziyor, düzenlemede gerçek sebebi söylüyor ✓")
+    print("  • Resim çizme ücretsiz servisle çalışıyor; servis kapalıysa açıkça söylüyor ✓")
 
     print("  ✅ TEST 18 BAŞARILI: Hassas bilgi filtresi, tema, otomatik öğrenme, ürün bilgisi, bas-konuş hazır.")
     passed_tests += 1
@@ -1203,7 +1148,7 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 24: 🔢 Yerel Matematik (Gemini'ye sormadan çözülür, token israfı yok)
+    # TEST 24: 🔢 Yerel Matematik (Gemma'ya sormadan, anında çözülür)
     # ─────────────────────────────────────────
     print("\n[TEST 24] 🔢 Yerel Matematik:")
     _MS = MathSolver
@@ -1236,18 +1181,14 @@ def run_full_validation():
     assert _MS.solve("()") is None and _MS.solve("5/") is None
     print("  • Kod enjeksiyonu imkânsız (ast beyaz listesi), aşırı büyük üs (DoS) engelleniyor ✓")
 
-    # 24d. AIEngine.process_query matematiği Gemini'ye SORMADAN yanıtlıyor
-    _orig_gen24 = ai.gemini.generate_response
-    _gemini_called24 = []
-    ai.gemini.generate_response = lambda *a, **k: (_gemini_called24.append(1) or "GEMINI ÇAĞRILDI")
-    try:
-        _r24 = ai.process_query("125 çarpı 8 kaç eder")
-        assert _r24["answer"] == "Sonuç: 1000" and _r24["source"] == "🔢 Yerel Matematik", _r24
-        assert not _gemini_called24, "matematik sorusu Gemini'ye gitmemeli"
-    finally:
-        ai.gemini.generate_response = _orig_gen24
-    print("  • AIEngine matematik sorularını Gemini'ye hiç sormadan yanıtlıyor ✓")
-    print("  ✅ TEST 24 BAŞARILI: Yerel matematik çözücü hazır, Gemini token'ı israf etmiyor.")
+    # 24d. AIEngine.process_query matematiği Gemma'ya SORMADAN yanıtlıyor
+    ai.gemma = FakeGemma("GEMMA ÇAĞRILDI")
+    _r24 = ai.process_query("125 çarpı 8 kaç eder")
+    assert _r24["answer"] == "Sonuç: 1000" and _r24["source"] == "🔢 Yerel Matematik", _r24
+    assert not ai.gemma.calls, "matematik sorusu Gemma'ya gitmemeli"
+    ai.gemma = _no_gemma
+    print("  • AIEngine matematik sorularını Gemma'ya hiç sormadan yanıtlıyor ✓")
+    print("  ✅ TEST 24 BAŞARILI: Yerel matematik çözücü hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -1308,16 +1249,16 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 27: 🌐 Tüm Kaynaklardan Arama + 🕵️ Yalan Haber Süzgeci + Çok Dilli Yanıt
+    # TEST 27: 🕵️ Yalan Haber Süzgeci + Çok Dilli Yanıt
     # ─────────────────────────────────────────
-    print("\n[TEST 27] Tüm Kaynaklardan Arama, Yalan Haber Süzgeci ve Yanıt Dili:")
+    print("\n[TEST 27] Yalan Haber Süzgeci ve Yanıt Dili:")
     import ai_engine as _ae27
     from config import (
         get_response_language as _grl27,
         get_response_language_name as _grln27,
         set_response_language as _srl27,
         SUPPORTED_LANGUAGES as _langs27,
-        GeminiConfig as _gc27,
+        GemmaConfig as _gc27,
     )
 
     # 27a. Yanıt dili ayarı: varsayılan 'tr', geçersiz kod yok sayılır, geçerli kod kalıcı,
@@ -1348,88 +1289,17 @@ def run_full_validation():
     assert len(_blocked27) == 1 and _blocked27[0]["uri"] == "https://theonion.com/b"
     print("  • Bilinen mizah/dezenformasyon siteleri adres bazlı hemen eleniyor ✓")
 
-    # 27c. Kara listeyi geçen kaynaklar Gemini'ye sınıflandırtılıyor; YALAN_HABER etiketli olan eleniyor
-    _saved_key27a = _gk19()
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-    try:
-        class _FakeGemini27:
-            def _stream_call(self, payload):
-                assert "GÜVENİLİR" in payload["contents"][0]["parts"][0]["text"]
-                return "1: GÜVENİLİR\n2: YALAN_HABER\n"
-        _srcs27 = [{"title": "A", "uri": "https://real-news.example/a"},
-                   {"title": "B", "uri": "https://fake-news.example/b"}]
-        _t27, _b27 = _NCF27.filter_sources(_FakeGemini27(), _srcs27)
-        assert len(_t27) == 1 and _t27[0]["title"] == "A"
-        assert len(_b27) == 1 and _b27[0]["title"] == "B"
-    finally:
-        (_sk19(_saved_key27a) if _saved_key27a else _rk19())
-    print("  • Gemini bir kaynağı 'YALAN_HABER' etiketlerse o kaynak süzgeçten geçemiyor ✓")
-
-    # 27d. GeminiService.generate_grounded_response: Google Arama sonucu + tekrarsız kaynak listesi (ağ sahte)
-    _g27 = _ae27.GeminiService()
-    _saved_key27b = _gk19()
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-    _orig_post27 = _ae27.requests.post
-    try:
-        def _fake_post27(url, json=None, headers=None, timeout=None):
-            assert "google_search" in str(json.get("tools"))
-            return _Resp(200, {
-                "candidates": [{
-                    "content": {"parts": [{"text": "Ayarlanan dilde çevrilmiş yanıt."}]},
-                    "groundingMetadata": {"groundingChunks": [
-                        {"web": {"uri": "https://real-news.example/a", "title": "A"}},
-                        {"web": {"uri": "https://real-news.example/a", "title": "A"}},   # tekrar — süzülmeli
-                    ]},
-                }],
-            })
-        _ae27.requests.post = _fake_post27
-        _res27 = _g27.generate_grounded_response("herhangi bir soru")
-        assert _res27 and _res27["answer"] == "Ayarlanan dilde çevrilmiş yanıt."
-        assert len(_res27["sources"]) == 1 and _res27["sources"][0]["uri"] == "https://real-news.example/a"
-    finally:
-        _ae27.requests.post = _orig_post27
-        (_sk19(_saved_key27b) if _saved_key27b else _rk19())
-    print("  • generate_grounded_response: Google Arama yanıtı + tekrarsız kaynak listesi doğru ayrıştırılıyor ✓")
-
-    # 27e/27f. Uçtan uca (process_query, ağ tamamen sahte): yalan haberli arama sonucu TAMAMEN
-    # atılıp güvenli Wikipedia akışına düşülüyor; tüm kaynaklar güvenilirse arama sonucu kullanılıyor
-    _orig_grounded27 = ai.gemini.generate_grounded_response
-    _orig_wiki27 = TrustedSourceFetcher.search_wikipedia
-    _orig_gen27 = ai.gemini.generate_response
-    _orig_stream27 = ai.gemini._stream_call
-    _saved_key27c = _gk19()
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-    ai.gemini._stream_call = lambda payload: "1: GÜVENİLİR"   # kalan güvenilirlik denetimi hep temiz çıksın
-    try:
-        ai.gemini.generate_grounded_response = lambda q: {
-            "answer": "Şüpheli kaynaklı yanıt.",
-            "sources": [{"title": "Parodi", "uri": "https://theonion.com/x"}],
-        }
-        TrustedSourceFetcher.search_wikipedia = classmethod(
-            lambda cls, q, lang="tr", product=False: {"title": "Y", "extract": "Güvenli Wikipedia özeti.",
-                                                       "source": "Wikipedia (Y)",
-                                                       "url": "https://tr.wikipedia.org/wiki/Y", "truncated": False})
-        ai.gemini.generate_response = lambda *a, **k: "Wikipedia bağlamlı güvenli yanıt."
-        _rf27 = ai.process_query("dünya düz mü zzq27")
-        assert "Şüpheli kaynaklı yanıt" not in _rf27["answer"]
-        assert _rf27["answer"].startswith("Wikipedia bağlamlı güvenli yanıt.")
-
-        ai.gemini.generate_grounded_response = lambda q: {
-            "answer": "Güvenilir kaynaklı yanıt.",
-            "sources": [{"title": "BBC", "uri": "https://bbc.com/a"}],
-        }
-        _ok27 = ai.process_query("güvenilir soru zzq27b")
-        assert _ok27["answer"].startswith("Güvenilir kaynaklı yanıt.")
-        assert "yalan haber süzgecinden geçti" in _ok27["answer"]
-        assert _ok27["source"] == "gemini+web"
-    finally:
-        ai.gemini.generate_grounded_response = _orig_grounded27
-        TrustedSourceFetcher.search_wikipedia = _orig_wiki27
-        ai.gemini.generate_response = _orig_gen27
-        ai.gemini._stream_call = _orig_stream27
-        (_sk19(_saved_key27c) if _saved_key27c else _rk19())
-    print("  • Kaynaklardan biri yalan haberse TÜM arama sonucu atılıp güvenli Wikipedia akışına düşülüyor ✓")
-    print("  • Tüm kaynaklar güvenilirse arama sonucu kullanılıyor, altyazıda süzgeçten geçtiği belirtiliyor ✓")
+    # 27c. Kara listeyi geçen kaynaklar Gemma'ya sınıflandırtılıyor; YALAN_HABER etiketli olan eleniyor
+    _srcs27 = [{"title": "A", "uri": "https://real-news.example/a"},
+               {"title": "B", "uri": "https://fake-news.example/b"}]
+    _g27 = FakeGemma(verdict="1: GÜVENİLİR\n2: YALAN_HABER\n")
+    _t27, _b27 = _NCF27.filter_sources(_g27, _srcs27)
+    assert [x["title"] for x in _t27] == ["A"] and [x["title"] for x in _b27] == ["B"]
+    assert "GÜVENİLİR" in _g27.calls[0][1] and "fake-news.example" in _g27.calls[0][1]
+    # Gemma yoksa ya da cevap vermezse yalnızca kara liste çalışıyor
+    for _g27b in (_no_gemma, FakeGemma(verdict=None)):
+        assert len(_NCF27.filter_sources(_g27b, _srcs27)[0]) == 2
+    print("  • Gemma bir kaynağı 'YALAN_HABER' etiketlerse o kaynak süzgeçten geçemiyor ✓")
 
     # 27g. Selamlaşma seçili dilde; "halo/hallo/bonjour" selam sayılıyor, "halo nedir" bilgi sorusu kalıyor
     _GF27 = _ae27.GreetingFilter
@@ -1461,11 +1331,9 @@ def run_full_validation():
         _srl27(_prev_lang27b)
     print("  • Selamlaşma seçili dilde; 'halo/hallo/bonjour' selam, 'halo nedir' bilgi sorusu olarak kalıyor ✓")
 
-    # 27h. Yedek Wikipedia önce seçili dilde aranıyor (Gemini de çökse ham metin o dilde), yoksa Türkçe
+    # 27h. Yedek Wikipedia önce seçili dilde aranıyor (Gemma çalışmasa da ham metin o dilde), yoksa Türkçe
     _calls27 = []
     _orig_wiki27h = TrustedSourceFetcher.search_wikipedia
-    _orig_gr27h = ai.gemini.generate_grounded_response
-    _orig_gen27h = ai.gemini.generate_response
     _prev_lang27h = _grl27()
     try:
         _srl27("de")
@@ -1478,37 +1346,34 @@ def run_full_validation():
                         "truncated": False}
             return None
         TrustedSourceFetcher.search_wikipedia = classmethod(_fw27)
-        ai.gemini.generate_grounded_response = lambda q: None
-        ai.gemini.generate_response = lambda *a, **k: None       # Gemini çökmüş
+        ai.gemma = FakeGemma(answer=None)                        # Gemma çökmüş
         if network.check_now():
             _r27h = ai.process_query("halo phänomen zzq27h")
             assert _calls27[0] == "de" and "optisches Phänomen" in _r27h["answer"], _r27h["answer"][:120]
-            print("  • Gemini yanıt vermezse Wikipedia seçili dilden (de.wikipedia) geliyor ✓")
+            print("  • Gemma yanıt vermezse Wikipedia seçili dilden (de.wikipedia) geliyor ✓")
         else:
             print("  • (Çevrimdışı — seçili dilde Wikipedia testi atlandı)")
     finally:
         TrustedSourceFetcher.search_wikipedia = _orig_wiki27h
-        ai.gemini.generate_grounded_response = _orig_gr27h
-        ai.gemini.generate_response = _orig_gen27h
+        ai.gemma = _no_gemma
         _srl27(_prev_lang27h)
 
-    # 27i. Google Arama kotası (429) dolunca bir süre hiç denenmiyor (her soruda boşuna beklenmesin)
-    _saved_key27i = _gk19()
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-    _orig_post27i = _ae27.requests.post
-    _posts27 = []
+    # 27i. İnternet ve hafıza kaydı yoksa Gemma kendi bilgisiyle cevaplıyor; kaynaksız olduğu söyleniyor, kaydedilmiyor
+    _orig_check27 = network.check_now
     try:
-        _ae27.GeminiService._grounding_off_until = 0.0
-        _ae27.requests.post = lambda *a, **k: (_posts27.append(1), _Resp(429, {}))[1]
-        assert _g27.generate_grounded_response("x") is None and len(_posts27) == 1
-        assert _g27.generate_grounded_response("y") is None and len(_posts27) == 1
+        network.check_now = lambda: False
+        ai.gemma = FakeGemma("Kendi bilgimden.")
+        _off27 = ai.process_query("zzq27i bilinmeyen vıcırık konusu")
+        assert _off27["answer"].startswith("Kendi bilgimden.") and _ae27.OFFLINE_NOTE in _off27["answer"]
+        assert _off27["learned"] is False and _off27["source"] == "gemma"
+        assert memory.search_knowledge("zzq27i bilinmeyen vıcırık konusu") is None
+        assert "internet gerekiyor" in ai.process_query("bana bir kedi çiz")["answer"]
     finally:
-        _ae27.requests.post = _orig_post27i
-        _ae27.GeminiService._grounding_off_until = 0.0
-        (_sk19(_saved_key27i) if _saved_key27i else _rk19())
-    print("  • Google Arama kotası dolunca (429) diğer modeller denenmiyor ve bir süre atlanıyor ✓")
+        network.check_now = _orig_check27
+        ai.gemma = _no_gemma
+    print("  • İnternet yokken Gemma cevaplıyor, kaynaktan kontrol edilemediğini söylüyor ✓")
 
-    print("  ✅ TEST 27 BAŞARILI: Tüm kaynaklardan arama, yalan haber süzgeci ve çok dilli yanıt hazır.")
+    print("  ✅ TEST 27 BAŞARILI: Yalan haber süzgeci, internetsiz cevap ve çok dilli yanıt hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -1521,7 +1386,7 @@ def run_full_validation():
 
     # 28a. Dosya yolları doğru özelliğe eşleniyor; bilinmeyenler 'temel sistem'e düşüyor
     _ff = _inst22.feature_of
-    assert _ff("MehburAI.exe").startswith("Yapay zeka beyni")
+    assert _ff("MehburAI.exe").startswith("MehburAI programı")
     assert _ff("customtkinter/windows/ctk_tk.py") == "Arayüz ve renk değiştirme"
     assert _ff("vosk/libvosk.dll") == _ff("data/models/vosk-model-small-tr/am/final.mdl")
     assert _ff("cv2/cv2.pyd") == "Kamera ve görsel anlama"
@@ -1624,7 +1489,7 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 29: 🧠 MehburAI Modelleri — Pro (her yer) / Flash (bilinen kaynaklar) / Flash-Lite (güvenilir)
+    # TEST 29: 🧠 MehburAI Modelleri — Pro (düşünerek) / Flash (hızlı) / Flash-Lite (yalnız Wikipedia)
     # ─────────────────────────────────────────
     print("\n[TEST 29] MehburAI Modelleri (Pro / Flash / Flash-Lite):")
     _CSF = _ae27.CommunitySourceFetcher
@@ -1683,13 +1548,9 @@ def run_full_validation():
     print("  • Reddit (RSS) ayrıştırılıyor, 429'da bir süre denenmiyor; Stack Overflow yalnız teknik sorularda ✓")
 
     # 29c. Uçtan uca: her model yalnızca kendi kaynaklarına bakıyor; yalan haberli gönderi bağlama girmiyor
-    _saved29 = dict(grounded=ai.gemini.generate_grounded_response, gen=ai.gemini.generate_response,
-                    stream=ai.gemini._stream_call, wiki=TrustedSourceFetcher.search_wikipedia,
-                    comm=_CSF.search, key=_gk19(), model=_cfg19.get_ai_model())
-    _log29 = {"grounded": 0, "community": 0, "ctx": None}
-    _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
+    _saved29 = dict(wiki=TrustedSourceFetcher.search_wikipedia, comm=_CSF.search, model=_cfg19.get_ai_model())
+    _log29 = {"community": 0}
     try:
-        ai.gemini.generate_grounded_response = lambda q: (_log29.__setitem__("grounded", _log29["grounded"] + 1), None)[1]
         TrustedSourceFetcher.search_wikipedia = classmethod(
             lambda cls, q, lang="tr", product=False: {"title": "Z", "extract": "Wiki metni.", "source": "Wikipedia (Z)",
                                                        "url": "https://tr.wikipedia.org/wiki/Z", "truncated": False})
@@ -1697,39 +1558,37 @@ def run_full_validation():
             {"title": "Gerçek deneyim", "uri": "https://www.reddit.com/r/a/1", "text": "iyi", "site": "Reddit r/a"},
             {"title": "Aşılar mikroçip içeriyor", "uri": "https://www.reddit.com/r/b/2", "text": "yalan", "site": "Reddit r/b"},
         ])[1])
-        ai.gemini._stream_call = lambda payload: "1: GÜVENİLİR\n2: YALAN_HABER"
-        ai.gemini.generate_response = lambda q, context=None: (_log29.__setitem__("ctx", context), "Yanıt.")[1]
 
         def _ask29(model, q):
             _cfg19.set_ai_model(model)
-            _log29.update(grounded=0, community=0, ctx=None)
-            return ai.process_query(q)
+            _log29["community"] = 0
+            ai.gemma = FakeGemma("Yanıt.", verdict="1: GÜVENİLİR\n2: YALAN_HABER")
+            result = ai.process_query(q)
+            _, _, context, think = ai.gemma.calls[-1]
+            return result, context, think
 
         if network.check_now():
-            _r = _ask29("flash_lite", "model testi zzq29a")
-            assert _log29["grounded"] == 0 and _log29["community"] == 0 and "Reddit" not in _r["answer"]
+            _r, _ctx29, _think29 = _ask29("flash_lite", "model testi zzq29a")
+            assert _log29["community"] == 0 and "Reddit" not in _r["answer"] and not _think29
             assert _r["model"] == f"MehburAI Flash-Lite {_ver29}"
 
-            _r = _ask29("flash", "model testi zzq29b")
-            assert _log29["grounded"] == 0 and _log29["community"] == 1
-            assert "Gerçek deneyim" in _log29["ctx"] and "mikroçip" not in _log29["ctx"]
+            _r, _ctx29, _think29 = _ask29("flash", "model testi zzq29b")
+            assert _log29["community"] == 1 and not _think29
+            assert "Gerçek deneyim" in _ctx29 and "mikroçip" not in _ctx29
             assert "reddit.com/r/a/1" in _r["answer"] and "reddit.com/r/b/2" not in _r["answer"]
             assert _r["model"] == f"MehburAI Flash {_ver29}" and "Reddit" in _r["source"]
 
-            _r = _ask29("pro", "model testi zzq29c")
-            assert _log29["grounded"] == 1 and _log29["community"] == 1        # arama yoksa Flash kaynaklarına düşer
-            print("  • Flash-Lite yalnız Wikipedia; Flash + Reddit/Stack Overflow; Pro önce tüm web, olmazsa Flash kaynakları ✓")
+            _r, _ctx29, _think29 = _ask29("pro", "model testi zzq29c")
+            assert _log29["community"] == 1 and _think29 and "Gerçek deneyim" in _ctx29
+            print("  • Flash-Lite yalnız Wikipedia; Flash + Reddit/Stack Overflow; Pro aynı kaynaklarla düşünerek cevaplıyor ✓")
             print("  • Yalan haber şüpheli topluluk gönderisi tek tek eleniyor, yanıta hiç girmiyor ✓")
         else:
             print("  • (Çevrimdışı — uçtan uca model testi atlandı)")
     finally:
-        ai.gemini.generate_grounded_response = _saved29["grounded"]
-        ai.gemini.generate_response = _saved29["gen"]
-        ai.gemini._stream_call = _saved29["stream"]
+        ai.gemma = _no_gemma
         TrustedSourceFetcher.search_wikipedia = _saved29["wiki"]
         _CSF.search = _saved29["comm"]
         _cfg19.set_ai_model(_saved29["model"])
-        (_sk19(_saved29["key"]) if _saved29["key"] else _rk19())
 
     # 29d. Arayüz: sohbet alanında model seçici var, balon başlığında cevabı veren model yazıyor
     _src29 = _insp26.getsource(_gui.MehburApp._build_chat_panel)
@@ -1820,7 +1679,7 @@ def run_full_validation():
     print(f"  • {len(_langs27) - 1} dilin sözlüğü ekrandaki {len(_items30)} yazının en az %95'ini kapsıyor ✓")
 
     # 30d. Hafıza: kaydedilen bilgi arka planda bütün dillere çevriliyor; hangi dilde sorulursa
-    # sorulsun bulunuyor ve cevap seçili dilde geliyor; boşta öğrenilenler kotayı yormuyor
+    # sorulsun bulunuyor ve cevap seçili dilde geliyor; boşta öğrenilenler çevrilmiyor
     _mem30 = MemoryEngine(db_path=_os28.path.join(_tmp28.mkdtemp(), "m.db"))
     _kid30, _ = _mem30.save_knowledge("Kara delik nedir", "Kara delik, ışığın bile kaçamadığı bölgedir.",
                                       source="test", lang="tr")
@@ -1828,19 +1687,21 @@ def run_full_validation():
     assert [r["id"] for r in _mem30.pending_translations(10)] == [_kid30]
 
     class _FakeGem30:
-        calls = 0
+        def __init__(self, limit=99):
+            self.calls, self.limit = 0, limit      # limit: bu kadar dilden sonra cevap vermez
 
-        def _stream_call(self, payload):
-            _FakeGem30.calls += 1
-            txt = payload["contents"][0]["parts"][0]["text"]
-            _s = txt.index("{", txt.index("language codes"))
-            codes = list(_json30.loads(txt[_s:txt.index("}", _s) + 1]))
+        def ask(self, prompt, **k):
+            self.calls += 1
+            if self.calls > self.limit:
+                return None
+            _s = prompt.index("{", prompt.index("language codes"))
+            codes = list(_json30.loads(prompt[_s:prompt.index("}", _s) + 1]))
             names = {"en": ("What is a black hole", "A black hole is a region light cannot escape."),
                      "de": ("Was ist ein Schwarzes Loch", "Ein Schwarzes Loch ist ein Bereich, dem nicht einmal Licht entkommt.")}
-            return _json30.dumps({c: {"q": names.get(c, (f"{c} q", f"{c} a"))[0],
-                                      "a": names.get(c, (f"{c} q", f"{c} a"))[1]} for c in codes})
-    _kt30 = _ae27.KnowledgeTranslator(_mem30, _FakeGem30())
-    assert _kt30.run_pending() == 1 and _FakeGem30.calls == 1          # 9 dil tek istekte (kota)
+            return _json30.dumps({c: dict(zip("qa", names.get(c, (f"{c} q", f"{c} a")))) for c in codes})
+    _full30 = _FakeGem30()
+    _kt30 = _ae27.KnowledgeTranslator(_mem30, _full30)
+    assert _kt30.run_pending() == 1 and _full30.calls == 9     # her dil ayrı: araya soru girerse beklesin
     assert _mem30.pending_translations(10) == []
     assert set(_mem30.get_translations(_kid30)) == set(_langs27) - {"tr"}
     _hit_de = _mem30.search_knowledge("Was ist ein Schwarzes Loch", lang="de")
@@ -1849,15 +1710,9 @@ def run_full_validation():
     assert _hit_en and _hit_en["answer"] == "A black hole is a region light cannot escape."
     assert _mem30.search_knowledge("Kara delik nedir", lang="tr")["answer"].startswith("Kara delik")
 
-    # Gemini çökerse: kayıt 'bekliyor' kalır, gelen diller saklanır, sonra yalnız eksikler denenir
+    # Gemma çökerse: kayıt 'bekliyor' kalır, gelen diller saklanır, sonra yalnız eksikler denenir
     _kid30b, _ = _mem30.save_knowledge("Mars nedir", "Mars bir gezegendir.", source="test", lang="tr")
-
-    class _HalfGem30(_FakeGem30):
-        def _stream_call(self, payload):         # yalnızca ilk 3 dili döndürür (kesilmiş yanıt)
-            full = _json30.loads(super()._stream_call(payload))
-            return _json30.dumps(dict(list(full.items())[:3]))
-    _kt30b = _ae27.KnowledgeTranslator(_mem30, _HalfGem30())
-    assert _kt30b.run_pending() == 0
+    assert _ae27.KnowledgeTranslator(_mem30, _FakeGem30(limit=3)).run_pending() == 0
     assert _mem30.pending_translations(10)[0]["id"] == _kid30b and len(_mem30.translated_langs(_kid30b)) == 3
     assert _kt30.run_pending() == 1 and len(_mem30.translated_langs(_kid30b)) == 9
     assert _mem30.delete_knowledge(_kid30b) and _mem30.get_translations(_kid30b) == {}
@@ -1867,7 +1722,7 @@ def run_full_validation():
     assert "lang=get_response_language()" in _src30 and "self.translator.kick()" in _src30
     assert "translate=False" in _insp26.getsource(_IdleLearner.learn_once)
     print("  • Kaydedilen bilgi arka planda 9 dile çevriliyor; hangi dilde sorulsa bulunup seçili dilde cevaplanıyor ✓")
-    print("  • Gemini çökerse kayıt bekliyor kalıp eksik diller sonra tamamlanıyor; otomatik öğrenilenler çevrilmiyor ✓")
+    print("  • Gemma çökerse kayıt bekliyor kalıp eksik diller sonra tamamlanıyor; otomatik öğrenilenler çevrilmiyor ✓")
 
     # 30e. Renk değişimi yeniden başlatmadan uygulanıyor (cmd penceresi açan yeniden başlatma kaldırıldı)
     import background as _bg30
@@ -1934,89 +1789,66 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 31: 🌍 Evrensel API Anahtarı (Google / OpenAI / Anthropic tespiti + yönlendirme)
+    # TEST 31: 🧠 Ayarlar'daki Gemma kartı (API anahtarı kartının yerine)
     # ─────────────────────────────────────────
-    print("\n[TEST 31] Evrensel API Anahtarı (Google / OpenAI / Anthropic):")
-    import ai_providers as _prov31
+    print("\n[TEST 31] Ayarlar'daki Gemma Kartı:")
+    import queue as _q31
+    import types as _ty31
+    import customtkinter as _ctk31
+    _gf31 = _gui.gemma_files
+    _saved31 = (_gf31.installed_model, _gf31.install)
+    _ui31 = _q31.Queue()
+    _app31 = _ctk31.CTk(); _app31.withdraw()
+    for _n31, _f31 in vars(_gui.MehburApp).items():
+        if "gemma" in _n31 and callable(_f31):
+            setattr(_app31, _n31, _ty31.MethodType(_f31, _app31))
+    _app31._ui_call = _ui31.put
+    _app31.ai = _ty31.SimpleNamespace(gemma=_ty31.SimpleNamespace(server=_ty31.SimpleNamespace(folder="yok")))
 
-    # 31a. Biçimden şirket tahmini; belirsiz/eski-sahte anahtarlar güvenli varsayılan olarak
-    # 'unknown' döner (çağıran taraf bunu Google akışına yönlendirir — geriye dönük uyumluluk)
-    assert _prov31.detect_provider("AIzaSyD_TestValidGeminiKey1234567890XYZ") == "google"
-    assert _prov31.detect_provider("AQ.Ab8xyz123") == "google"
-    assert _prov31.detect_provider("sk-ant-api03-abcdefghij1234567890") == "anthropic"
-    assert _prov31.detect_provider("sk-proj-abcdefghijklmnopqrstuvwx") == "openai"
-    assert _prov31.detect_provider("gecerli-anahtar") == "unknown"
-    assert _prov31.detect_provider("") == "unknown"
-    print("  • Anahtar biçiminden şirket doğru tahmin ediliyor; belirsiz biçim güvenli varsayılana (Google) düşüyor ✓")
+    def _drain31():                                  # indirme bitene kadar arayüz işlerini yürüt
+        while _app31._gemma_stop is not None:
+            _ui31.get(timeout=5)()
 
-    # 31b. GeminiService.generate_response: OpenAI/Anthropic biçimindeki anahtar o şirkete
-    # yönlendiriliyor; Google/belirsiz biçim eskisi gibi _stream_call'a gidiyor
-    _saved_key31 = _gk19()
-    _calls31 = {"openai": 0, "anthropic": 0, "gemini": 0}
-    _orig_oa31, _orig_an31 = _prov31.OpenAIService.generate_response, _prov31.AnthropicService.generate_response
-    _orig_stream31 = ai.gemini._stream_call
     try:
-        _prov31.OpenAIService.generate_response = classmethod(
-            lambda cls, key, q, ctx, sp: (_calls31.__setitem__("openai", _calls31["openai"] + 1), "OpenAI yanıtı.")[1])
-        _prov31.AnthropicService.generate_response = classmethod(
-            lambda cls, key, q, ctx, sp: (_calls31.__setitem__("anthropic", _calls31["anthropic"] + 1), "Claude yanıtı.")[1])
-        ai.gemini._stream_call = lambda payload: (_calls31.__setitem__("gemini", _calls31["gemini"] + 1), "Gemini yanıtı.")[1]
+        _ready31 = [None]
+        _gf31.installed_model = lambda folder: _ready31[0]
+        _app31._build_gemma_card(_app31)
+        assert "GB inecek" in _app31.gemma_status_lbl.cget("text") and _app31.gemma_btn.winfo_manager()
 
-        _sk19("sk-proj-abcdefghijklmnopqrstuvwx")
-        assert ai.gemini.generate_response("soru") == "OpenAI yanıtı." and _calls31 == {"openai": 1, "anthropic": 0, "gemini": 0}
+        # İnternet yok → sebep görünüyor, düğme tekrar denenebilir halde
+        def _fail31(*a):
+            raise IOError("Gemma indirilemedi (internet yok)")
+        _gf31.install = _fail31
+        _app31._on_gemma_button(); _drain31()
+        assert "internet yok" in _app31.gemma_status_lbl.cget("text") and "İndir" in _app31.gemma_btn.cget("text")
 
-        _sk19("sk-ant-api03-abcdefghij1234567890")
-        assert ai.gemini.generate_response("soru") == "Claude yanıtı." and _calls31["anthropic"] == 1 and _calls31["gemini"] == 0
+        # İkinci basış duraklatıyor
+        def _wait31(folder, model, status, progress, stop):
+            assert stop.wait(5), "durdurma isteği gelmedi"
+            raise _gf31.Stopped()
+        _gf31.install = _wait31
+        _app31._on_gemma_button()
+        assert "Duraklat" in _app31.gemma_btn.cget("text")
+        _app31._refresh_gemma_card()                 # Ayarlar'a geri dönmek süren indirmeyi bozmuyor
+        assert "Duraklat" in _app31.gemma_btn.cget("text")
+        _app31._on_gemma_button(); _drain31()
+        assert "GB inecek" in _app31.gemma_status_lbl.cget("text")
 
-        _sk19("AIzaSyD_TestValidGeminiKey1234567890XYZ")
-        assert ai.gemini.generate_response("soru") == "Gemini yanıtı." and _calls31["gemini"] == 1
-
-        _sk19("gecerli-anahtar")               # eski/sahte test anahtarı → yine Google akışı (geriye dönük uyum)
-        assert ai.gemini.generate_response("soru") == "Gemini yanıtı." and _calls31["gemini"] == 2
-        assert _calls31["openai"] == 1 and _calls31["anthropic"] == 1   # başka çağrı yapılmadı
+        # Başarılı indirme → hazır, düğme ve çubuk kayboluyor
+        def _good31(folder, model, status, progress, stop):
+            progress(5 * 10**8, 10**9); progress(10**9, 10**9)
+            _ready31[0] = "e4b"
+        _gf31.install = _good31
+        _app31._on_gemma_button(); _drain31()
+        assert "hazır" in _app31.gemma_status_lbl.cget("text")
+        assert not _app31.gemma_btn.winfo_manager() and not _app31.gemma_bar.winfo_manager()
     finally:
-        _prov31.OpenAIService.generate_response = _orig_oa31
-        _prov31.AnthropicService.generate_response = _orig_an31
-        ai.gemini._stream_call = _orig_stream31
-        (_sk19(_saved_key31) if _saved_key31 else _rk19())
-    print("  • Sohbet yanıtı: OpenAI/Anthropic biçimindeki anahtar o şirkete gidiyor, Google/belirsiz eskisi gibi çalışıyor ✓")
-
-    # 31c. test_key: hangi şirketin anahtarı olduğunu tespit edip mesajda söylüyor
-    _saved_key31b = _gk19()
-    _orig_oat31, _orig_ant31 = _prov31.OpenAIService.test_key, _prov31.AnthropicService.test_key
-    try:
-        _prov31.OpenAIService.test_key = classmethod(lambda cls, key: (True, "🟩 Bu bir OpenAI anahtarı, geçerli ve yanıt veriyor (0.1 sn)."))
-        _prov31.AnthropicService.test_key = classmethod(lambda cls, key: (False, "Bu bir Anthropic (Claude) anahtarı ama geçersiz ya da yetkisiz."))
-        _ok31, _msg31 = ai.gemini.test_key("sk-proj-abcdefghijklmnopqrstuvwx")
-        assert _ok31 and "OpenAI" in _msg31
-        _ok31b, _msg31b = ai.gemini.test_key("sk-ant-api03-abcdefghij1234567890")
-        assert not _ok31b and "Anthropic" in _msg31b
-    finally:
-        _prov31.OpenAIService.test_key = _orig_oat31
-        _prov31.AnthropicService.test_key = _orig_ant31
-        (_sk19(_saved_key31b) if _saved_key31b else _rk19())
-    # Google yolu (belirsiz biçim, TEST 19h'de zaten ağ üzerinden sınanıyor): kaynak kodda mesajın
-    # artık "Bu bir Google Gemini anahtarı" dediğini doğrula
-    _src_google31 = _insp26.getsource(_ae27.GeminiService.test_key)
-    assert "Bu bir Google Gemini anahtarı" in _src_google31
-    print("  • 'API'yi Test Et' hangi şirketin anahtarı olduğunu tespit edip mesajda söylüyor ✓")
-
-    # 31d. Gerçek OpenAI sunucusu (ağ varsa, uydurma ama doğru BİÇİMDE anahtar): 401 'geçersiz' diye dönüyor
-    if network.check_now():
-        _ok31c, _msg31c = _prov31.OpenAIService.test_key("sk-clearlyinvalidtestkey1234567890abcdefgh")
-        assert not _ok31c and "OpenAI" in _msg31c and ("geçersiz" in _msg31c or "yetkisiz" in _msg31c), _msg31c
-        print("  • Gerçek OpenAI sunucusu uydurma anahtarı 401 ile reddediyor, mesaj doğru okunuyor ✓")
-    else:
-        print("  • (Çevrimdışı — gerçek OpenAI sunucu testi atlandı)")
-
-    # 31e. Ayarlar: API kartı artık evrensel ("Google Gemini API Anahtarı" değil), kaydedince/
-    # gösterirken şirket adını belirtiyor
-    _api_card_src31 = _insp26.getsource(_gui.MehburApp._build_settings_panel)
-    assert "🔑 Yapay Zeka API Anahtarı" in _api_card_src31 and "🔑 Google Gemini API Anahtarı" not in _api_card_src31
-    assert "PROVIDER_NAMES" in _insp26.getsource(_gui.MehburApp._save_api_key)
-    print("  • Ayarlar'daki anahtar kartı artık evrensel; kaydedince tespit edilen şirketi gösteriyor ✓")
-
-    print("  ✅ TEST 31 BAŞARILI: Evrensel API anahtarı — şirket tespiti + sohbet yönlendirmesi hazır.")
+        _gf31.installed_model, _gf31.install = _saved31
+        _app31.destroy()
+    assert "self.ai.gemma.stop()" in _insp26.getsource(_gui.MehburApp._real_quit)
+    assert not any("api_key" in n for n in dir(_gui.MehburApp))
+    print("  • Dosyalar eksikse indirme düğmesi çıkıyor; duraklatma, hata ve tekrar deneme çalışıyor ✓")
+    print("  ✅ TEST 31 BAŞARILI: API anahtarı kartı yerine Gemma kartı hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -2117,30 +1949,40 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 36: Kaldırılan giriş özelliğinden kalan oturum anahtarları siliniyor
+    # TEST 36: Kaldırılan özelliklerden kalan gizli bilgiler (oturum + Gemini anahtarı) siliniyor
     # ─────────────────────────────────────────
-    print("\n[TEST 36] Eski Oturum Anahtarlarının Temizlenmesi:")
+    print("\n[TEST 36] Eski Oturum ve API Anahtarlarının Temizlenmesi:")
     import json as _js36
     import tempfile as _tf36
     import config as _cfg36
     _orig36 = (_cfg36.CONFIG_FILE, _cfg36.DB_PATH)
     _tmp36 = _tf36.mkdtemp()
     _cfg36.CONFIG_FILE = _os28.path.join(_tmp36, "config.json")
-    _cfg36.DB_PATH = _os28.path.join(_tmp36, "test.db")   # save_config anahtarı buraya da yedekliyor
+    _cfg36.DB_PATH = _os28.path.join(_tmp36, "test.db")
     try:
-        _keep36 = {"gemini_api_key": "anahtar", "theme_accent": "#00E5FF"}
+        import sqlite3 as _sq36
+        _db36 = _sq36.connect(_cfg36.DB_PATH)          # eski sürüm anahtarı veritabanına da yedekliyordu
+        _db36.execute("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        _db36.execute("INSERT INTO app_settings VALUES ('gemini_api_key', 'eski-gizli-deger'), ('baska', '1')")
+        _db36.commit(); _db36.close()
+        _keep36 = {"theme_accent": "#00E5FF"}
         with open(_cfg36.CONFIG_FILE, "w", encoding="utf-8") as _f36:
-            _js36.dump({**_keep36, "account_email": "a@ornek.com", "account_token": "t",
+            _js36.dump({**_keep36, "gemini_api_key": "eski-gizli-deger", "account_email": "a@ornek.com", "account_token": "t",
                         "account_refresh_token": "r", "account_server_url": "u"}, _f36)
-        assert _cfg36.clear_retired_login() is True
+        assert _cfg36.clear_retired_settings() is True
         with open(_cfg36.CONFIG_FILE, encoding="utf-8") as _f36:
             assert _js36.load(_f36) == _keep36                # diğer ayarlara dokunulmuyor
-        assert _cfg36.clear_retired_login() is False          # ikinci açılışta yapacak iş yok
+        with open(_cfg36.DB_PATH, "rb") as _f36:
+            assert b"eski-gizli-deger" not in _f36.read()     # veritabanı dosyasında iz bile kalmıyor
+        _db36 = _sq36.connect(_cfg36.DB_PATH)
+        assert _db36.execute("SELECT key FROM app_settings").fetchall() == [("baska",)]
+        _db36.close()
+        assert _cfg36.clear_retired_settings() is False          # ikinci açılışta yapacak iş yok
     finally:
         _cfg36.CONFIG_FILE, _cfg36.DB_PATH = _orig36
-    assert "clear_retired_login()" in _insp26.getsource(_gui.MehburApp.__init__)
-    print("  • Oturum anahtarları siliniyor, diğer ayarlar aynen kalıyor ✓")
-    print("  ✅ TEST 36 BAŞARILI: Eski girişten kalan bilgi durmuyor.")
+    assert "clear_retired_settings()" in _insp26.getsource(_gui.MehburApp.__init__)
+    print("  • Oturum ve Gemini anahtarları siliniyor, diğer ayarlar aynen kalıyor ✓")
+    print("  ✅ TEST 36 BAŞARILI: Eski özelliklerden kalan gizli bilgi durmuyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -2170,6 +2012,38 @@ def run_full_validation():
     assert _errors37 == ["internet yok"]
     print("  • Hata mesajı arayüze ulaşıyor, düğme yeniden açılıyor ✓")
     print("  ✅ TEST 37 BAŞARILI: Başarısız güncelleme sonrası tekrar denenebiliyor.")
+    passed_tests += 1
+
+    # ─────────────────────────────────────────
+    # TEST 38-39: 🧠 Gemma'nın dosyaları ve servisi (bkz. test_gemma.py) + kurucunun Gemma adımı
+    # ─────────────────────────────────────────
+    import test_gemma as _tg
+    print("\n[TEST 38] Gemma'yı İndirme:")
+    _tg.test_files()
+    _saved38 = (_inst22.INSTALL_DIR, _inst22.gemma_files.installed_model, _inst22.gemma_files.install)
+    try:
+        _inst22.INSTALL_DIR = _os28.path.join("X:", "MehburAI")
+        _seen38, _done38 = [], []
+
+        def _install38(folder, model, on_status, on_progress, stop=None):
+            _seen38.append(folder)
+            on_progress(10**9, 4 * 10**9); on_progress(4 * 10**9, 4 * 10**9)
+        _inst22.gemma_files.install = _install38
+        _inst22.gemma_files.installed_model = lambda folder: None
+        assert _inst22.install_gemma(lambda t: _done38.append(t), _done38.append) is True
+        assert _seen38 == [_os28.path.join("X:", "MehburAI", "data", "gemma")]     # MehburAI klasörünün içinde
+        assert "1.00 / 4.00 GB" in _done38[0] and _done38[-1] == 1.0
+        _inst22.gemma_files.installed_model = lambda folder: "e4b"      # güncellemede yeniden inmiyor
+        assert _inst22.install_gemma(None, None) is False and len(_seen38) == 1
+    finally:
+        _inst22.INSTALL_DIR, _inst22.gemma_files.installed_model, _inst22.gemma_files.install = _saved38
+    print("  • Kurucu Gemma'yı MehburAI klasörüne indiriyor; varsa yeniden indirmiyor ✓")
+    print("  ✅ TEST 38 BAŞARILI: Gemma'nın dosyaları güvenle iniyor.")
+    passed_tests += 1
+
+    print("\n[TEST 39] Gemma Servisi:")
+    _tg.test_service()
+    print("  ✅ TEST 39 BAŞARILI: Gemma gerektiğinde açılıp kapanıyor ve cevap veriyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
