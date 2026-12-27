@@ -10,16 +10,11 @@ dosyalarını ya da kullanımını görmem, toplamam ve satmam.**
 
 ## 1. Hesap bilgileri
 
-MehburAI'yi kullanmak için e-posta ve şifreyle kayıt olursun ya da Google ile giriş yaparsın.
-Giriş işlemlerini [Supabase](https://supabase.com) yürütür.
+MehburAI artık hesap istemez: kayıt olmadan ve giriş yapmadan kullanılır.
 
-- **E-posta adresin** Supabase'te hesabını tanımlamak için saklanır.
-- **Şifren** düz metin olarak saklanmaz; Supabase tarafından tek yönlü şifrelenerek (hash) tutulur.
-  Geliştirici olarak şifreni göremem.
-- **Google ile giriş** yaparsan Google, Supabase'e e-posta adresini ve temel profil bilgini (ad) iletir.
-  Google hesabının şifresi MehburAI'ye hiçbir zaman gelmez.
-- **Oturum anahtarları** bilgisayarında, uygulamanın `data/config.json` dosyasında tutulur. Çıkış yapınca silinir.
-- Hesap doğrulama ve şifre sıfırlama e-postaları, geliştiricinin ayarladığı e-posta servisi üzerinden gönderilir.
+Yalnızca **2.7 ve daha eski sürümler** e-posta ve şifreyle ya da Google ile giriş ister. O sürümlerde açılan
+hesapların e-posta adresi ve tek yönlü şifrelenmiş (hash) şifresi [Supabase](https://supabase.com) üzerinde
+durur. Hesabını sildirmek için bölüm 5'e bak.
 
 ## 2. Bilgisayarında kalan veriler
 
@@ -45,7 +40,7 @@ ve gerektiği kadar veri gider:
 | Pollinations | Ücretsiz görsel üretimi | Görsel isteğin (metin) |
 | Microsoft (Edge sesleri) | Sesli yanıt seslendirilirken | Seslendirilecek yanıt metni |
 | GitHub | Güncelleme denetimi ve indirme | Sürüm sorgusu (IP adresin GitHub'a görünür) |
-| Supabase / Google | Hesap işlemleri | Bkz. bölüm 1 |
+| Supabase / Google | Yalnızca 2.7 ve daha eski sürümlerde hesap işlemleri | Bkz. bölüm 1 |
 
 Bu servislerin kendi gizlilik politikaları geçerlidir. Çevrim dışıyken uygulama bu servislere istek atmaz;
 yalnızca yerel hafızanı kullanır.
@@ -58,7 +53,7 @@ analitik/telemetri bileşeni yoktur. Verilerini üçüncü kişilere satmam ya d
 ## 5. Hesabını ve verilerini silme
 
 - Yerel verilerini silmek için bölüm 2'ye bak.
-- Hesabının (e-posta kaydının) Supabase'ten silinmesini istersen aşağıdaki iletişim yolundan yaz.
+- Eski bir sürümde açtığın hesabın (e-posta kaydının) Supabase'ten silinmesini istersen aşağıdaki iletişim yolundan yaz.
 
 ## 6. Çocuklar
 

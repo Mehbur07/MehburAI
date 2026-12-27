@@ -212,32 +212,6 @@ def update_sidebar_config(width: int | None = None, collapsed: bool | None = Non
     save_config(config)
 
 
-# ─────────────────────────────────────────────
-# 👤 Hesap (Supabase Auth ile e-posta+şifre girişi — bkz. account_client.py)
-# ─────────────────────────────────────────────
-ACCOUNT_DEFAULTS = {"account_server_url": "", "account_email": "", "account_token": "",
-                    "account_refresh_token": "", "account_supabase_url": "", "account_supabase_key": ""}
-
-
-def get_account_config() -> dict:
-    """Kayıtlı hesap sunucusu adresi + oturum bilgisi (yoksa boş)."""
-    config = load_config()
-    return {k: str(config.get(k) or ACCOUNT_DEFAULTS[k]) for k in ACCOUNT_DEFAULTS}
-
-
-def update_account_config(**changes) -> None:
-    config = load_config()
-    for key, value in changes.items():
-        if key in ACCOUNT_DEFAULTS:
-            config[key] = value
-    save_config(config)
-
-
-def clear_account_session() -> None:
-    """Yalnızca oturumu (email/token) temizler; sunucu adresini korur."""
-    update_account_config(account_email="", account_token="", account_refresh_token="")
-
-
 def _hex_to_rgb(h: str):
     h = h.lstrip("#")
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
