@@ -3,9 +3,8 @@
 MehburAI - Web Kamera Yakalama
 ===============================
 🛡️ Güvenlik Modu (yetkisiz erişim alarmı) kaldırıldı (kullanıcı isteğiyle).
-Bu modülde yalnızca `CameraCapture` kalıyor — hem `ai_engine.VisionAssistant`
-("kafama ne yakışır" / "elimde ne var") hem de Telegram `/foto` komutu bunu
-paylaşır, o yüzden silinmedi.
+Bu modülde yalnızca `CameraCapture` kalıyor — `ai_engine.VisionAssistant`
+("kafama ne yakışır" / "elimde ne var") bunu kullanır.
 """
 
 import os

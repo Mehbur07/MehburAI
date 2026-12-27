@@ -10,11 +10,9 @@ Sohbet kutusundan ve sesli komutla doğal Türkçe ile hatırlatıcı/alarm kura
     "yarım saat sonra alarm kur"
     "hatırlatıcılarım"  /  "alarmı iptal et"  /  "tüm hatırlatıcıları sil"
 
-Zamanı gelince `on_fire(kayıt)` geri çağrısı çalışır (GUI: pencere + sesli okuma +
-Telegram). Kayıtlar `data/desktop_reminders.json` dosyasında kalıcıdır; uygulama
+Zamanı gelince `on_fire(kayıt)` geri çağrısı çalışır (GUI: pencere + sesli okuma).
+Kayıtlar `data/desktop_reminders.json` dosyasında kalıcıdır; uygulama
 kapalıyken kaçan hatırlatıcılar bir sonraki açılışta "kaçırıldı" notuyla gösterilir.
-
-(Telegram'ın `/hatirlat` komutu ayrı çalışır; kendi dosyasını kullanır.)
 """
 
 import json

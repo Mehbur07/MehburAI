@@ -12,7 +12,6 @@ Tüm sistem bileşenlerini otomatik olarak test eder:
   7. Gemini API Anahtarı Ayarları & Konfigürasyon
   8. Küfür / Hakaret Algılama (yazım hatası toleranslı)
   9. Genişletilmiş Bilgisayar Erişimi (program açma, dosya/klasör, ses, parlaklık, güç)
- 10. 🤖 Telegram Uzaktan Kontrol (yetkilendirme, komutlar, bot token doğrulama)
 """
 
 import io
@@ -49,7 +48,7 @@ def run_full_validation():
     print("  🤖 MEHBUR AI — FAZ 5 ENTEGRASYON VE DOĞRULAMA TESTLERİ")
     print("=" * 65)
     passed_tests = 0
-    total_tests = 35
+    total_tests = 33
 
     memory = MemoryEngine()
     network = NetworkMonitor()
@@ -307,96 +306,11 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 10: 🤖 Telegram Uzaktan Kontrol
-    # ─────────────────────────────────────────
-    print("\n[TEST 10] 🤖 Telegram Uzaktan Kontrol:")
-    import config as _cfg
-    import telegram_bot as _tb
-
-    _out = []
-    _bot = _tb.TelegramControlBot(
-        query_handler=lambda t: f"cevap<{t}>",
-        security_status=lambda: "DURUM-OK",
-    )
-    _bot._creds = lambda: ("TESTTOKEN", "555")
-    _bot._is_owner = lambda cid: str(cid) == "555"
-    _bot._send = lambda s: _out.append(("send", s))
-    _bot._chat_action = lambda a="typing": None
-    _bot._send_photo = lambda p, c="", cleanup=False: _out.append(("photo", c))
-    _rej = []
-    _bot._send_to = lambda cid, txt: _rej.append((cid, txt))
-    _tb.SystemTools.save_screenshot = staticmethod(lambda dest_dir=None: "ss.png")
-    _tb.CameraCapture.snapshot = staticmethod(lambda save_dir=None: "cam.jpg")
-
-    # 10a. Yetkisiz chat ID: komut İŞLENMEZ ama tek seferlik ret mesajı alır
-    _bot._handle_update({"message": {"chat": {"id": 111}, "text": "merhaba"}})
-    _bot._handle_update({"message": {"chat": {"id": 111}, "text": "hala buradayım"}})
-    assert _out == [], "yetkisiz komut asla işlenmemeli"
-    assert len(_rej) == 1 and str(_rej[0][0]) == "111" and "özel" in _rej[0][1].lower(), _rej
-    print("  • Yetkisiz chat ID engelleniyor + tek ret mesajı gönderiliyor ✓")
-
-    # 10a-2. Sahip ID'si kodda YOK; yalnızca ayarlardaki ID yetkili, bozuk/boş ID kimseyi yetkilendirmez
-    assert not hasattr(_cfg, "OWNER_TELEGRAM_ID"), "sabit Telegram ID'si kodda kalmamalı"
-    _bot2 = _tb.TelegramControlBot(query_handler=lambda t: "ok")
-    _real_raw = open(_cfg.CONFIG_FILE, "r", encoding="utf-8").read() \
-        if _os.path.exists(_cfg.CONFIG_FILE) else None
-    try:
-        _cfg.save_config({**_cfg.load_config(), "telegram_chat_id": "424242424"})
-        assert _bot2._is_owner("424242424")
-        assert not _bot2._is_owner("999999999") and not _bot2._is_owner("")
-        _cfg.save_config({**_cfg.load_config(), "telegram_chat_id": "••••bozuk"})
-        assert _cfg.get_security_config()["telegram_chat_id"] == ""
-        assert not _bot2._is_owner("424242424") and not _bot2._is_owner("")
-    finally:
-        if _real_raw is not None:
-            open(_cfg.CONFIG_FILE, "w", encoding="utf-8").write(_real_raw)
-    print("  • Sahip ID'si yalnızca ayarlardan geliyor; bozuk/boş ID kimseyi yetkilendirmiyor ✓")
-
-    # 10b. Düz metin → zeka motoruna gider
-    _bot._handle_update({"message": {"chat": {"id": 555}, "text": "einstein kimdir"}})
-    assert any(k == "send" and "cevap<einstein kimdir>" in v for k, v in _out), _out
-    print("  • Düz mesaj MehburAI zeka motoruna yönleniyor ✓")
-
-    # 10c. /ekran ve /foto fotoğraf gönderiyor
-    _out.clear()
-    _bot._handle_update({"message": {"chat": {"id": 555}, "text": "/ekran"}})
-    _bot._handle_update({"message": {"chat": {"id": 555}, "text": "/foto"}})
-    assert sum(1 for k, _ in _out if k == "photo") == 2, _out
-    print("  • /ekran ve /foto komutları görüntü gönderiyor ✓")
-
-    # 10d. /durum komutu
-    _out.clear()
-    _bot._handle_update({"message": {"chat": {"id": 555}, "text": "/durum"}})
-    assert ("send", "DURUM-OK") in _out, _out
-    print("  • /durum komutu çalışıyor ✓")
-
-    # 10e. Bozuk/maskeli token geçerli token'ı EZEMEZ (regression: '••••' hatası)
-    #      (gerçek config.json'ı bozmamak için dosyayı ham olarak sakla-geri yükle)
-    _cfg_raw = open(_cfg.CONFIG_FILE, "r", encoding="utf-8").read() \
-        if _os.path.exists(_cfg.CONFIG_FILE) else None
-    try:
-        assert _cfg.is_valid_bot_token("123456789:AA" + "x" * 33)
-        assert not _cfg.is_valid_bot_token("•" * 46)
-        _cfg.update_security_config(telegram_bot_token="123456789:AA" + "x" * 33)
-        _good = _cfg.get_security_config()["telegram_bot_token"]
-        _cfg.update_security_config(telegram_bot_token="•" * 46)       # bozuk yazma denemesi
-        assert _cfg.get_security_config()["telegram_bot_token"] == _good, "bozuk token gerçek olanı ezmemeli"
-        _cfg.update_security_config(telegram_bot_token="")            # boş = dokunma
-        assert _cfg.get_security_config()["telegram_bot_token"] == _good
-    finally:
-        if _cfg_raw is not None:
-            open(_cfg.CONFIG_FILE, "w", encoding="utf-8").write(_cfg_raw)
-    print("  • Bozuk/maskeli bot token geçerli token'ı ezemiyor ✓")
-
-    print("  ✅ TEST 10 BAŞARILI: Telegram uzaktan kontrol bileşenleri çalışıyor.")
-    passed_tests += 1
-
-    # ─────────────────────────────────────────
     # TEST 11: 🎙️ Sesli Sohbet (uyandırma sözcüğü + STT)
     # ─────────────────────────────────────────
     print("\n[TEST 11] 🎙️ Sesli Sohbet:")
+    import config as _cfg
     import voice_engine as _ve
-    from telegram_bot import _file_send_query as _fsq
 
     # 12a. Uyandırma sözcüğü — YALNIZCA "Hey Mehbur" uyandırmalı (yazım/duyum
     #      hatasına toleranslı); yalın "mehbur"/"mecbur" artık uyandırmamalı
@@ -410,13 +324,6 @@ def run_full_validation():
     assert _ve.strip_wake_word("hey mehbur saat kaç") == "saat kaç"
     assert _ve.strip_wake_word("mehbur ai not defteri aç") == "not defteri aç"
     print("  • Uyandırma sözcüğü artık YALNIZCA 'Hey Mehbur' ile tetikleniyor ✓")
-
-    # 12b. Telegram 'dosya gönder' ifade ayrıştırıcısı
-    assert _fsq("ödev.docx yolla") == "ödev.docx"
-    assert _fsq('"yıllık rapor" dosyasını gönder') == "yıllık rapor"
-    assert _fsq("bugün hava nasıl") == ""
-    assert _fsq("şu dosyayı gönder") in ("", "şu") and _fsq("şu dosyayı gönder") != "şu"
-    print("  • 'dosya gönder' doğal ifadesi doğru ayrışıyor ✓")
 
     # 12c. Ses ayarları kalıcı + geçersiz ses reddediliyor
     _vc_raw = open(_cfg.CONFIG_FILE, "r", encoding="utf-8").read() \
@@ -440,45 +347,6 @@ def run_full_validation():
     assert _jv._blend("#000000", "#ffffff", 0.5).lower() in ("#7f7f7f", "#808080")
     assert len(_jv.JarvisOverlay._fib_sphere(120)) == 120
     print("  • JARVIS overlay renkleri / küre noktaları doğru ✓")
-
-    # 12d-2. /dosya çok eşleşme → buton listesi; buton seçimi doğru dosyayı gönderir
-    _b3 = _tb.TelegramControlBot(query_handler=lambda t: t)
-    _b3._creds = lambda: ("T", "555")
-    _b3._is_owner = lambda c: str(c) == "555"
-    _b3._chat_action = lambda a="typing": None
-    _b3._send = lambda s: None
-    _kb = []
-    _b3._send_with_keyboard = lambda t, rm: _kb.append(rm)
-    _deliv = []
-    _b3._deliver_path = lambda p: _deliv.append(p)
-    _b3._session = type("S", (), {"post": lambda *a, **k: type("R", (), {"ok": True})()})()
-    _tb.SystemTools.locate_files = staticmethod(
-        lambda *a, **k: [r"C:\X\ayar.json", r"C:\Y\ayar.json"])
-    _b3._send_file_search("ayar")
-    assert _kb and len(_kb[0]["inline_keyboard"]) == 3, _kb          # 2 dosya + vazgeç
-    _cid = list(_b3._pending_choices)[0]
-    _b3._handle_callback({"id": "q", "from": {"id": 555}, "data": f"f|{_cid}|1",
-                          "message": {"message_id": 1, "chat": {"id": 555}}})
-    assert _deliv == [r"C:\Y\ayar.json"], _deliv
-    _b3._handle_callback({"id": "q", "from": {"id": 111}, "data": f"f|{_cid}|0",
-                          "message": {"message_id": 1, "chat": {"id": 111}}})
-    assert _deliv == [r"C:\Y\ayar.json"], "yetkisiz callback dosya göndermemeli"
-    print("  • Çok eşleşmede buton listesi + seçim + yetki kontrolü ✓")
-
-    # 12e. Telegram klasör→zip: büyük klasör reddedilir, küçük klasör sıkıştırılır
-    import tempfile as _tf2
-    _d = _os.path.join(_tf2.mkdtemp(), "mini")
-    _os.makedirs(_os.path.join(_d, "alt"))
-    open(_os.path.join(_d, "a.txt"), "w").write("x" * 50)
-    open(_os.path.join(_d, "alt", "b.txt"), "w").write("y" * 50)
-    _zp, _msg = SystemTools.zip_folder(_d, max_bytes=10 * 1024 * 1024)
-    assert _zp and _os.path.isfile(_zp), _msg
-    _os.remove(_zp)
-    _zp2, _msg2 = SystemTools.zip_folder(_d, max_bytes=10)   # 10 bayt sınır → red
-    assert _zp2 is None and "büyük" in _msg2
-    import shutil as _sh2
-    _sh2.rmtree(_os.path.dirname(_d), ignore_errors=True)
-    print("  • Klasör → .zip sıkıştırma + boyut sınırı çalışıyor ✓")
 
     # 12f. (opsiyonel) STT döngü testi — model + kütüphaneler varsa
     if _ve.voice_dependencies_ok() and _ve.SpeechToText.model_present():
@@ -683,26 +551,15 @@ def run_full_validation():
     passed_tests += 1
 
     # ─────────────────────────────────────────
-    # TEST 16: 🎤📞👁️ Mikrofon Butonu · Telegram Sesli Görüşme · Kamera/Görsel Anlama
+    # TEST 16: 🎤👁️ Mikrofon Butonu · Kamera/Görsel Anlama
     # ─────────────────────────────────────────
-    print("\n[TEST 16] Mikrofon Butonu, Telegram Sesli Görüşme ve Görsel Anlama:")
+    print("\n[TEST 16] Mikrofon Butonu ve Görsel Anlama:")
     import gui_app as _gui
-    import telegram_bot as _tb17
 
     # 17a. Sohbet kutusundaki 🎤 mikrofon butonu bileşenleri mevcut
     for m in ("_toggle_voice_from_chat", "_update_mic_button", "_build_conversation_sidebar"):
         assert hasattr(_gui.MehburApp, m), f"gui_app.MehburApp.{m} eksik"
     print("  • Sohbet kutusundaki 🎤 mikrofon butonu bağlı ✓")
-
-    # 17b. Telegram '/arama' sesli görüşme modu (gerçek arama değil — sesli mesajlaşma)
-    _bot17 = _tb17.TelegramControlBot(query_handler=lambda t: f"yanıt: {t}")
-    assert _bot17._call_mode is False
-    _bot17._start_call()
-    assert _bot17._call_mode is True
-    _bot17._end_call()
-    assert _bot17._call_mode is False
-    assert hasattr(_bot17, "_send_voice_note") and hasattr(_bot17, "_reply")
-    print("  • /arama sesli görüşme modu açılıp kapanıyor (metin + sesli yanıt) ✓")
 
     # 17c. 👁️ Kamera + görsel anlama niyet algılama
     assert VisionAssistant.detect_intent("benim kafa şeklime hangi tıraş yakışır") == "haircut"
@@ -727,7 +584,7 @@ def run_full_validation():
     assert "API anahtarı" in no_key_msg or "Gemini" in no_key_msg, no_key_msg
     print("  • 'kafama ne tıraş yakışır' / 'elimde ne var' niyetleri doğru algılanıyor ✓")
 
-    print("  ✅ TEST 16 BAŞARILI: Mikrofon butonu, Telegram sesli görüşme ve görsel anlama hazır.")
+    print("  ✅ TEST 16 BAŞARILI: Mikrofon butonu ve görsel anlama hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -776,21 +633,14 @@ def run_full_validation():
     for m in ("_pick_attachment", "_validate_attachment", "_clear_attachment", "_attach_image_preview"):
         assert hasattr(_gui.MehburApp, m), f"gui_app.MehburApp.{m} eksik"
 
-    # 18f. Telegram: query_handler (metin, 🎨 görsel_yolu) tuple döndürebilir — çökmeden işlenir
-    _bot18 = _tb17.TelegramControlBot(query_handler=lambda t: (f"cevap: {t}", None))
-    _bot18._dispatch("selam")
-    _bot18_img = _tb17.TelegramControlBot(query_handler=lambda t: ("çizdim", "C:/__mehbur_test_yok__.png"))
-    _bot18_img._dispatch("bana bir kedi çiz")   # yol yok → güvenli şekilde metne düşer, çökmez
-    print("  • Telegram (metin, görsel_yolu) tuple yanıtını çökmeden işliyor ✓")
-
     print("  ✅ TEST 17 BAŞARILI: Dosya ekleme ve görsel stüdyosu güvenli şekilde çalışıyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
     # TEST 18: 🔒 Hassas bilgi tarayıcı, 🎨 tema, 🧠 boşta öğrenme, 🛒 ürün bilgisi,
-    #          🎤 bas-konuş, /aramabaslat
+    #          🎤 bas-konuş
     # ─────────────────────────────────────────
-    print("\n[TEST 18] Hassas Bilgi Filtresi, Tema, Otomatik Öğrenme, Ürün Bilgisi, Bas-Konuş, /aramabaslat:")
+    print("\n[TEST 18] Hassas Bilgi Filtresi, Tema, Otomatik Öğrenme, Ürün Bilgisi, Bas-Konuş:")
     import json as _json19
     import os as _os19
     import tempfile as _tmp19
@@ -798,7 +648,6 @@ def run_full_validation():
 
     import config as _cfg19
     import scan_secrets as _ss
-    import telegram_bot as _tb19
     import voice_engine as _ve19
     from auto_learner import IdleLearner as _IdleLearner
 
@@ -864,27 +713,13 @@ def run_full_validation():
         TrustedSourceFetcher.search_wikipedia = _orig_wiki
     print("  • Boşta öğrenme: genel konu ve ürün Wikipedia'dan (bağlantılı) hafızaya yazılıyor, Reddit yok ✓")
 
-    # 19d. Telegram: /aramabaslat komutu + komut listesi (setMyCommands)
-    assert any(c == "aramabaslat" for c, _ in _tb19.BOT_COMMANDS) and "/aramabaslat" in _tb19.HELP_TEXT
-    _b19 = _tb19.TelegramControlBot(query_handler=lambda t: "ok")
-    _b19._send = lambda s: None
-    _b19._send_voice_reply = lambda t: None
-    _b19._dispatch("/aramabaslat")
-    assert _b19._call_mode is True
-    _b19._dispatch("/aramabitir")
-    assert _b19._call_mode is False
-    _posted = {}
-
-    class _FakeSess:
-        def post(self, url, json=None, timeout=0, **kw):
-            _posted["url"], _posted["json"] = url, json
-            return type("R", (), {"ok": True})()
-    _b19._session = _FakeSess()
-    _b19._creds = lambda: ("TESTTOKEN", "555")
-    assert _b19._register_commands() is True
-    assert _posted["url"].endswith("/setMyCommands")
-    assert "aramabaslat" in [c["command"] for c in _posted["json"]["commands"]]
-    print("  • /aramabaslat sesli görüşmeyi başlatıyor ve Telegram komut listesine (setMyCommands) kayıtlı ✓")
+    # 19d. Telegram uzaktan kontrolü tamamen kaldırıldı; arka plan/otomatik başlatma kartı duruyor
+    assert not _os19.path.exists(_os19.path.join(_cfg19.BASE_DIR, "telegram_bot.py"))
+    assert not any("telegram" in k.lower() for k in vars(_cfg19)), "config'te Telegram kalıntısı"
+    assert not any("telegram" in k.lower() for k in vars(_gui.MehburApp)), "arayüzde Telegram kalıntısı"
+    for m in ("_build_background_card", "_toggle_autostart", "_ui_call"):
+        assert hasattr(_gui.MehburApp, m), f"gui_app.MehburApp.{m} eksik"
+    print("  • Telegram kaldırıldı; arka planda çalışma kartı yerinde ✓")
 
     # 19e. 🎤 bas-konuş: bağımlılık yoksa temiz hata döner (mikrofon/model asla açılmaz)
     _orig_ok = _ve19.voice_dependencies_ok
@@ -999,7 +834,7 @@ def run_full_validation():
     assert "gemini-2.0-flash-preview-image-generation" not in _cfg19.GeminiConfig.IMAGE_MODELS
     print("  • Görsel: Gemini kotası yokken ücretsiz yedekle çiziyor, düzenlemede gerçek sebebi söylüyor ✓")
 
-    print("  ✅ TEST 18 BAŞARILI: Hassas bilgi filtresi, tema, otomatik öğrenme, ürün bilgisi, bas-konuş, /aramabaslat hazır.")
+    print("  ✅ TEST 18 BAŞARILI: Hassas bilgi filtresi, tema, otomatik öğrenme, ürün bilgisi, bas-konuş hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────
@@ -1413,90 +1248,6 @@ def run_full_validation():
         ai.gemini.generate_response = _orig_gen24
     print("  • AIEngine matematik sorularını Gemini'ye hiç sormadan yanıtlıyor ✓")
     print("  ✅ TEST 24 BAŞARILI: Yerel matematik çözücü hazır, Gemini token'ı israf etmiyor.")
-    passed_tests += 1
-
-    # ─────────────────────────────────────────
-    # TEST 25: ⏰ Telegram Hatırlatmaları
-    # ─────────────────────────────────────────
-    print("\n[TEST 25] ⏰ Telegram Hatırlatmaları:")
-    import time as _time25
-    from datetime import datetime as _dt25, timedelta as _td25
-
-    import telegram_bot as _tb25
-    from telegram_bot import _parse_reminder
-
-    # 25a. Zaman biçimleri doğru çözümleniyor
-    _now25 = _dt25.now()
-    _due, _msg, _err = _parse_reminder("30 ekmek al")
-    assert _err is None and _msg == "ekmek al"
-    assert abs((_due - _now25).total_seconds() - 30 * 60) < 5
-
-    _due, _msg, _err = _parse_reminder("2sa toplantı var")
-    assert _err is None and _msg == "toplantı var"
-    assert abs((_due - _now25).total_seconds() - 2 * 3600) < 5
-
-    _due, _msg, _err = _parse_reminder("18:30 ilaç iç")
-    assert _err is None and _msg == "ilaç iç" and _due.hour == 18 and _due.minute == 30
-    assert _due > _now25  # bugün geçtiyse otomatik yarına kayar
-
-    _due, _msg, _err = _parse_reminder("yarın 09:00 doktor randevusu")
-    assert _err is None and _due.date() == (_now25 + _td25(days=1)).date() and _due.hour == 9
-
-    _due, _msg, _err = _parse_reminder("25.12 14:00 fatura öde")
-    assert _err is None and _due.day == 25 and _due.month == 12 and _due.hour == 14
-
-    assert _parse_reminder("")[2] is not None
-    assert _parse_reminder("saçmalık metin")[2] is not None
-    print("  • '30dk', '2sa', '18:30', 'yarın HH:MM', 'GG.AA HH:MM' biçimleri doğru çözümleniyor ✓")
-
-    # 25b. Kurma / listeleme / iptal — gerçek dosyaya yazmadan (kaydetme mocklanır)
-    _bot25 = _tb25.TelegramControlBot(query_handler=lambda t: "ok")
-    _bot25._reminders = []
-    _saved25 = []
-    _bot25._save_reminders = lambda: _saved25.append(1)
-    _out25 = []
-    _bot25._send = lambda s: _out25.append(s)
-
-    _bot25._add_reminder("5 su iç")
-    assert len(_bot25._reminders) == 1 and _bot25._reminders[0]["message"] == "su iç"
-    assert _saved25, "hatırlatma eklenince kaydedilmeli"
-    _rid25 = _bot25._reminders[0]["id"]
-    assert any("kuruldu" in s.lower() for s in _out25)
-
-    _out25.clear()
-    _bot25._list_reminders()
-    assert _out25 and "su iç" in _out25[0]
-
-    _out25.clear()
-    _bot25._cancel_reminder(_rid25)
-    assert not _bot25._reminders
-    assert any("iptal edildi" in s.lower() for s in _out25)
-
-    _out25.clear()
-    _bot25._cancel_reminder("olmayanid")
-    assert any("yok" in s.lower() for s in _out25)
-    print("  • /hatirlat kuruyor, /hatirlatmalarim listeliyor, /hatirlatiptal siliyor ✓")
-
-    # 25c. Süresi gelen hatırlatma arka plan döngüsünde tetiklenip gönderiliyor ve listeden düşüyor
-    _bot25._reminders = [{"id": "abc123", "due_ts": _time25.time() - 1, "message": "geçmiş hatırlatma"}]
-    _bot25._running = True
-    _orig_sleep25 = _tb25.time.sleep
-    _tb25.time.sleep = lambda s: None
-
-    def _stop_after_send25(s):
-        _out25.append(s)
-        _bot25._running = False
-
-    _bot25._send = _stop_after_send25
-    try:
-        _bot25._reminder_loop()  # _running kapanana dek (tek geçiş) döner
-    finally:
-        _tb25.time.sleep = _orig_sleep25
-    assert any("geçmiş hatırlatma" in s for s in _out25)
-    assert _bot25._reminders == []
-    print("  • Süresi gelen hatırlatma arka planda tetiklenip gönderiliyor, listeden düşüyor ✓")
-
-    print("  ✅ TEST 25 BAŞARILI: ⏰ Hatırlatma sistemi hazır.")
     passed_tests += 1
 
     # ─────────────────────────────────────────

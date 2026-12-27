@@ -28,7 +28,7 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo.
-echo  [2/6] Kaynak kodda hassas bilgi taramasi (API anahtari / bot token / Telegram ID)...
+echo  [2/6] Kaynak kodda hassas bilgi taramasi (API anahtari / token)...
 python scan_secrets.py
 if %ERRORLEVEL% NEQ 0 (
     echo  [DURDU] Kaynakta hassas bilgi var - derleme yapilmadi.
@@ -115,6 +115,6 @@ echo   [OK] Kurulum dosyasi: dist\MehburAI.Setup.exe  (kucuk, cevrimici kurucu)
 echo   GitHub Release'e yuklenecekler: dist\MehburAI.zip ve dist\MehburAI-payload.zip
 echo   Setup calisinca payload'i GitHub'dan indirip %%APPDATA%%\MehburAI
 echo   altina kurar, masaustune kisayol koyar ve baslatir.
-echo   Icinde API anahtari / bot token / Telegram ID YOKTUR.
+echo   Icinde API anahtari / token YOKTUR.
 echo  =============================================================
 pause

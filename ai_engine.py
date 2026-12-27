@@ -919,8 +919,7 @@ class VisionAssistant:
       • "kafama / kafa şekline hangi tıraş yakışır?" → saç/tıraş modeli önerisi
       • "elimde ne var?" / "elimdeki ne?"            → eldeki nesneyi tanır, marka/model tahmin eder
 
-    GUI sohbeti, yerel sesli sohbet VE Telegram (ayrıca /arama sesli görüşme
-    modu) — hepsi `AIEngine.process_query` üzerinden geçtiği için otomatik
+    GUI sohbeti ve yerel sesli sohbet — ikisi de `AIEngine.process_query` üzerinden geçtiği için otomatik
     çalışır. Gemini API anahtarı + internet + OpenCV + kamera gerektirir.
     """
 
@@ -1005,7 +1004,7 @@ class ImageStudio:
     """
     "Bana mutlu bir aile çiz" gibi isteklerle sıfırdan görsel üretir; ➕
     butonuyla bir fotoğraf eklenip "bunu daha kaliteli yap" dendiğinde o
-    fotoğrafı düzenler. GUI, sesli sohbet ve Telegram — hepsinde aynı şekilde
+    fotoğrafı düzenler. GUI ve sesli sohbette aynı şekilde
     çalışır (AIEngine.process_query üzerinden). Gemini API anahtarı + internet
     + hesapta aktif bir görsel üretim modeli gerektirir.
     """
@@ -1921,7 +1920,7 @@ class AIEngine:
 
         # 0-D. ADIM: 🎨 Görsel Oluşturma / Düzenleme
         # ("bana mutlu bir aile çiz" → üretim; ➕ ile fotoğraf ekleyip "bunu daha
-        #  kaliteli yap" → düzenleme). GUI, sesli sohbet ve Telegram'da aynı şekilde çalışır.
+        #  kaliteli yap" → düzenleme). GUI ve sesli sohbette aynı şekilde çalışır.
         has_image_attachment = bool(file_context and file_context.get("kind") == "image")
         img_kind = ImageStudio.detect_intent(query)
 
@@ -1998,8 +1997,8 @@ class AIEngine:
             }
 
         # 3-B. ADIM: 👁️ Kamera + Görsel Anlama ("kafama ne tıraş yakışır",
-        # "elimde ne var") — GUI, yerel sesli sohbet ve Telegram (/arama dahil)
-        # hepsi buradan geçtiği için otomatik çalışır.
+        # "elimde ne var") — GUI ve yerel sesli sohbet
+        # buradan geçtiği için otomatik çalışır.
         vision_kind = VisionAssistant.detect_intent(query)
         if vision_kind:
             is_online = self.network.check_now()
@@ -2018,7 +2017,7 @@ class AIEngine:
 
         # 3-C. ADIM: 🔢 Yerel Matematik ("125*8-4", "3 artı 5 kaç eder" ...) —
         # Gemini'ye SORULMAZ (gereksiz token israfı); internet gerekmez, çevrimdışı
-        # da çalışır. GUI, sesli sohbet ve Telegram hepsi buradan geçtiği için otomatik.
+        # da çalışır. GUI ve sesli sohbet buradan geçtiği için otomatik.
         math_expr = MathSolver.detect(query)
         if math_expr:
             math_result = MathSolver.solve(math_expr)

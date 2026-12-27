@@ -118,7 +118,7 @@ FEATURES = [
     ("Ses ve görüntü işleme hesaplamaları", ("numpy",)),
     ("Hafıza (öğrenilen bilgiler ve sohbet geçmişi)", ("sqlite3.dll", "_sqlite3")),
     ("Güvenli internet bağlantısı", ("cryptography", "libssl", "libcrypto", "_ssl", "certifi/", "_hashlib")),
-    ("İnternet ve Telegram bağlantısı", ("aiohttp", "yarl", "multidict", "frozenlist", "propcache",
+    ("İnternet bağlantısı", ("aiohttp", "yarl", "multidict", "frozenlist", "propcache",
                                          "charset_normalizer", "aiosignal", "_socket", "_asyncio",
                                          "_overlapped", "select.pyd")),
     ("Bilgisayar kontrolü (sistem bilgisi, program açma)", ("psutil", "_wmi")),
