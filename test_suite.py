@@ -48,7 +48,7 @@ def run_full_validation():
     print("  🤖 MEHBUR AI — FAZ 5 ENTEGRASYON VE DOĞRULAMA TESTLERİ")
     print("=" * 65)
     passed_tests = 0
-    total_tests = 33
+    total_tests = 34
 
     memory = MemoryEngine()
     network = NetworkMonitor()
@@ -2141,6 +2141,35 @@ def run_full_validation():
     assert "clear_retired_login()" in _insp26.getsource(_gui.MehburApp.__init__)
     print("  • Oturum anahtarları siliniyor, diğer ayarlar aynen kalıyor ✓")
     print("  ✅ TEST 36 BAŞARILI: Eski girişten kalan bilgi durmuyor.")
+    passed_tests += 1
+
+    # ─────────────────────────────────────────
+    # TEST 37: İndirme başarısız olunca güncelleme düğmesi takılı kalmıyor
+    # ─────────────────────────────────────────
+    print("\n[TEST 37] Başarısız Güncelleme:")
+    import queue as _q37
+    import threading
+    import types as _ty37
+    _ui37 = _q37.Queue()          # arayüz işleri gerçekte olduğu gibi thread bittikten sonra çalışıyor
+    _errors37 = []
+
+    def _broken_download37(on_status):
+        raise IOError("internet yok")
+
+    _widget37 = _ty37.SimpleNamespace(configure=lambda **kw: None)
+    _app37 = _ty37.SimpleNamespace(
+        _update_in_progress=False, update_btn=_widget37, header_update_btn=_widget37,
+        _set_update_status=lambda *a: None, _ui_call=_ui37.put,
+        _download_setup_exe=_broken_download37, _update_failed=_errors37.append)
+    _gui.MehburApp._start_in_app_update(_app37)
+    _job37 = _ui37.get(timeout=5)
+    for _t37 in threading.enumerate():
+        if _t37.name == "MehburAI-SelfUpdate":
+            _t37.join(5)
+    _job37()
+    assert _errors37 == ["internet yok"]
+    print("  • Hata mesajı arayüze ulaşıyor, düğme yeniden açılıyor ✓")
+    print("  ✅ TEST 37 BAŞARILI: Başarısız güncelleme sonrası tekrar denenebiliyor.")
     passed_tests += 1
 
     # ─────────────────────────────────────────

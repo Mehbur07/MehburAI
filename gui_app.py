@@ -438,7 +438,8 @@ class MehburApp(ctk.CTk):
                 setup_path = self._download_setup_exe(
                     lambda t: self._ui_call(lambda: self._set_update_status(t)))
             except Exception as e:
-                self._ui_call(lambda: self._update_failed(str(e)))
+                msg = str(e)   # Python `e`yi except bitince siliyor; lambda daha sonra çalışıyor
+                self._ui_call(lambda: self._update_failed(msg))
                 return
             self._ui_call(lambda: self._launch_updater(setup_path))
 
