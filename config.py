@@ -212,15 +212,29 @@ def update_sidebar_config(width: int | None = None, collapsed: bool | None = Non
     save_config(config)
 
 
-def clear_retired_login() -> bool:
-    """Kaldırılan giriş özelliğinden kalan oturum anahtarlarını siler (bir şey sildiyse True)."""
+def clear_retired_settings() -> bool:
+    """Kaldırılan özelliklerden kalan gizli bilgileri siler: giriş oturumu anahtarları ve
+    Gemini API anahtarı (ayar dosyası + veritabanındaki yedeği). Bir şey sildiyse True."""
     config = load_config()
-    old = [k for k in config if k.startswith("account_")]
+    old = [k for k in config if k.startswith("account_") or k == "gemini_api_key"]
     for key in old:
         del config[key]
     if old:
         save_config(config)
-    return bool(old)
+    removed = 0
+    if os.path.isfile(DB_PATH):
+        import sqlite3
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            try:
+                conn.execute("PRAGMA secure_delete = ON")     # silinen anahtar dosyada iz bırakmasın
+                removed = conn.execute("DELETE FROM app_settings WHERE key = 'gemini_api_key'").rowcount
+                conn.commit()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass                                              # tablo hiç oluşmamış
+    return bool(old) or removed > 0
 
 
 def _hex_to_rgb(h: str):
@@ -297,51 +311,32 @@ class NetworkConfig:
 
 
 # ─────────────────────────────────────────────
-# Gemini API Ayarları
+# Gemma Ayarları
 # ─────────────────────────────────────────────
-class GeminiConfig:
-    """Google Gemini API konfigürasyonu."""
+class GemmaConfig:
+    """Bilgisayarın içinde çalışan Gemma'nın ayarları (bkz. gemma_service.py)."""
 
-    # Birincil model ve sırayla denenecek yedek modeller.
-    # (Eski "gemini-2.0-flash" Google tarafından kapatıldı; artık 3.x nesli kullanılıyor.)
-    MODEL_NAME = "gemini-3.6-flash"
-    FALLBACK_MODELS = ["gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash"]
-    MAX_OUTPUT_TOKENS = 2048
+    CONTEXT_TOKENS = 16384        # aynı anda aklında tutabildiği yazı (eklenen dosyalar da buna sığar)
+    MAX_TOKENS = 2048             # bir cevabın üst sınırı
+    THINK_TOKENS = 3072           # Pro: cevaptan önce düşünmek için ek pay
     TEMPERATURE = 0.7
+    READ_TIMEOUT = 900.0          # sn — ekran kartı olmayan yavaş bilgisayarlar da bitirebilsin
+    IDLE_SECONDS = 600            # bu kadar soru gelmezse kapanıp ekran kartını boşaltır
 
-    # 🎨 Görsel üretim/düzenleme (metinden görsel + var olan görseli düzenleme).
-    # Hesapta hangisi aktifse sırayla denenir; hiçbiri yoksa "Görsel Stüdyosu"
-    # nazikçe devre dışı kalır.
-    IMAGE_MODELS = [
-        "gemini-3.1-flash-image", "gemini-2.5-flash-image", "gemini-3.1-flash-lite-image",
-        "gemini-3.1-flash-image-preview", "gemini-3-pro-image",
-    ]
-
-    # REST akış (SSE) uç noktası ayarları
-    API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-    CONNECT_TIMEOUT = 10.0
-    READ_TIMEOUT = 75.0
-
-    # Sistem promptu (MehburAI Kişiliği). {language} yerine Ayarlar'da seçilen yanıt
-    # dilinin adı gelir — artık Wikipedia dışı kaynaklar da (Google Arama) kullanıldığı
-    # için kaynak hangi dilde olursa olsun yanıt her zaman seçili dile çevrilir.
+    # {language}: Ayarlar'daki yanıt dili
     SYSTEM_PROMPT_TEMPLATE = (
-        "Sen MehburAI adında akıllı bir yapay zeka asistanısın. "
-        "Soruları doğru, kapsamlı ve anlaşılır şekilde yanıtlarsın; konu genişse "
-        "önemli kısımları düzenli paragraflarla açıklarsın. "
-        "Güvenilir bilgi kaynakları olan Wikipedia, ansiklopediler, resmi siteler ve "
-        "bilimsel veriler çerçevesinde yanıt üretirsin. Yanıtlarında kaynak belirtmeye "
-        "özen gösterirsin. Samimi, yardımsever ve profesyonel bir üslup kullanırsın. "
-        "Kaynak metin hangi dilde olursa olsun, yanıtını HER ZAMAN {language} dilinde "
-        "yazarsın; gerekiyorsa kaynaktaki bilgiyi bu dile çevirirsin."
+        "Senin adın MehburAI. Yardımsever ve samimi bir yapay zeka asistanısın. "
+        "Soruları doğru ve anlaşılır biçimde yanıtlarsın; konu genişse önemli kısımları kısa "
+        "paragraflarla açıklarsın. Emin olmadığın şeyi uydurmaz, emin olmadığını söylersin. "
+        "Yanıtını HER ZAMAN {language} dilinde, düz metin olarak yazarsın (yıldız, diyez, formül işareti yok)."
     )
-    # Geriye dönük uyumluluk için varsayılan (Türkçe) sabit metin.
-    SYSTEM_PROMPT = SYSTEM_PROMPT_TEMPLATE.format(language="Türkçe")
+    # Bu cümle Gemma'nın düşünme modunu kapattığı için yalnızca düşünmeden cevaplarken eklenir.
+    DIRECT_RULE = " Doğrudan cevaba başla; selam verme ve kendini tanıtma."
 
     @classmethod
-    def get_system_prompt(cls) -> str:
-        """Ayarlar'da seçili yanıt diline göre sistem promptunu üretir."""
-        return cls.SYSTEM_PROMPT_TEMPLATE.format(language=get_response_language_name())
+    def get_system_prompt(cls, think: bool = False) -> str:
+        text = cls.SYSTEM_PROMPT_TEMPLATE.format(language=get_response_language_name())
+        return text if think else text + cls.DIRECT_RULE
 
 
 # ─────────────────────────────────────────────
@@ -412,8 +407,8 @@ FOREIGN_GREETINGS = {
                  "gracias", "grazie", "спасибо", "شكرا", "谢谢", "ありがとう"],
 }
 
-# Selamlaşma yanıtlarının Ayarlar > 🌐 Yanıt Dili'ne göre hazır çevirileri (Gemini'ye gerek yok —
-# internet/Gemini yokken de seçili dilde yanıt verir). Türkçe için GREETING_RESPONSES kullanılır.
+# Selamlaşma yanıtlarının Ayarlar > 🌐 Yanıt Dili'ne göre hazır çevirileri (Gemma'ya gerek yok —
+# internet/Gemma yokken de seçili dilde yanıt verir). Türkçe için GREETING_RESPONSES kullanılır.
 GREETING_TRANSLATIONS = {
     "en": {
         "merhaba": "Hello! 👋 I'm MehburAI, how can I help you?",
@@ -539,92 +534,25 @@ PROFANITY_DEFAULTS = {
 
 
 # ─────────────────────────────────────────────
-# API Anahtarı Yönetimi (Çift Katmanlı Kalıcı Bellek)
+# Ayar Dosyası (data/config.json)
 # ─────────────────────────────────────────────
 
-def _ensure_settings_table():
-    """SQLite içinde ayarlar tablosunun var olduğundan emin olur."""
-    try:
-        import sqlite3
-        with sqlite3.connect(DB_PATH) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS app_settings (
-                    key TEXT PRIMARY KEY,
-                    value TEXT NOT NULL,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-            """)
-            conn.commit()
-    except Exception:
-        pass
-
-
 def load_config() -> dict:
-    """Kayıtlı konfigürasyonu dosyadan ve SQLite yedeğinden yükler."""
-    config = {}
-    # 1. JSON dosyasından oku
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        except (json.JSONDecodeError, IOError):
-            config = {}
-
-    # 2. Eğer JSON'da API anahtarı yoksa SQLite yedeğini kontrol et
-    if not config.get("gemini_api_key"):
-        try:
-            import sqlite3
-            _ensure_settings_table()
-            with sqlite3.connect(DB_PATH) as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT value FROM app_settings WHERE key = 'gemini_api_key'")
-                row = cursor.fetchone()
-                if row and row[0]:
-                    config["gemini_api_key"] = row[0]
-                    # JSON'ı da güncelle
-                    save_config(config)
-        except Exception:
-            pass
-
-    return config
+    """Kayıtlı ayarları okur (dosya yoksa ya da bozuksa boş sözlük)."""
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return {}
 
 
 def save_config(config: dict) -> None:
-    """Konfigürasyonu hem JSON dosyasına hem de SQLite'a kaydeder."""
+    """Ayarları kaydeder."""
     try:
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
-    except IOError as e:
+    except OSError as e:
         print(f"[HATA] Konfigürasyon kaydedilemedi: {e}")
-
-    # SQLite yedeklemesi
-    if "gemini_api_key" in config:
-        try:
-            import sqlite3
-            _ensure_settings_table()
-            with sqlite3.connect(DB_PATH) as conn:
-                conn.execute("""
-                    INSERT INTO app_settings (key, value, updated_at)
-                    VALUES ('gemini_api_key', ?, CURRENT_TIMESTAMP)
-                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP
-                """, (config["gemini_api_key"],))
-                conn.commit()
-        except Exception:
-            pass
-
-
-def get_api_key() -> str | None:
-    """Kayıtlı Gemini API anahtarını getirir (kalıcı)."""
-    config = load_config()
-    return config.get("gemini_api_key")
-
-
-def set_api_key(api_key: str) -> None:
-    """Gemini API anahtarını kalıcı olarak kaydeder."""
-    cleaned = api_key.strip()
-    config = load_config()
-    config["gemini_api_key"] = cleaned
-    save_config(config)
 
 
 def get_last_seen_version() -> str:
@@ -637,25 +565,6 @@ def set_last_seen_version(version: str) -> None:
     config = load_config()
     config["last_seen_version"] = version
     save_config(config)
-
-
-def remove_api_key() -> None:
-    """Kayıtlı Gemini API anahtarını siler."""
-    config = load_config()
-    config.pop("gemini_api_key", None)
-    try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
-
-    try:
-        import sqlite3
-        with sqlite3.connect(DB_PATH) as conn:
-            conn.execute("DELETE FROM app_settings WHERE key = 'gemini_api_key'")
-            conn.commit()
-    except Exception:
-        pass
 
 
 # ─────────────────────────────────────────────
@@ -772,10 +681,8 @@ def update_learn_config(**changes) -> None:
 # ─────────────────────────────────────────────
 # 🌐 Yanıt Dili Ayarı (çoklu kaynak + çeviri)
 # ─────────────────────────────────────────────
-# MehburAI artık yalnızca Wikipedia'dan değil, Gemini'nin Google Arama entegrasyonuyla
-# İNTERNETTEKİ TÜM kaynaklardan araştırabiliyor (bkz. ai_engine.GeminiService.
-# generate_grounded_response). Bu kaynaklar hangi dilde olursa olsun, burada seçilen
-# dile göre yanıt üretilir/çevrilir (bkz. GeminiConfig.get_system_prompt).
+# Kaynaklar hangi dilde olursa olsun yanıt burada seçilen dilde üretilir
+# (bkz. GemmaConfig.get_system_prompt).
 
 SUPPORTED_LANGUAGES = {
     "tr": "Türkçe",
@@ -799,11 +706,11 @@ LANGUAGE_DEFAULT = "tr"
 AI_MODELS = {
     "pro": {
         "label": "Pro",
-        "desc": "Bakabildiği her yere bakar (Google Arama ile tüm web); kaynakları yalan haber süzgecinden geçirir.",
+        "desc": "Cevaptan önce düşünür: zor sorularda en iyisi, ama biraz daha yavaş. Wikipedia, Reddit ve Stack Overflow'a bakar.",
     },
     "flash": {
         "label": "Flash",
-        "desc": "Bilinen kaynaklara bakar: Wikipedia, Reddit ve (teknik sorularda) Stack Overflow.",
+        "desc": "Hızlı cevap verir. Wikipedia, Reddit ve (teknik sorularda) Stack Overflow'a bakar.",
     },
     "flash_lite": {
         "label": "Flash-Lite",

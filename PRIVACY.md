@@ -22,8 +22,14 @@ Aşağıdakiler yalnızca uygulamanın `data/` klasöründe, senin bilgisayarın
 
 - Sohbetlerin ve mesaj geçmişin, "hafıza" (öğrenilen soru-cevaplar)
 - Hatırlatıcıların ve alarmların
-- Ayarların (tema, dil, ses seçimi vb.) ve girdiğin API anahtarları (Gemini, OpenAI, Anthropic)
+- Ayarların (tema, dil, ses seçimi vb.)
 - Kamerayla ya da ekran görüntüsüyle aldığın görüntüler (kullanırsan)
+
+Yapay zeka (Gemma) da bilgisayarının içinde çalışır: sohbete eklediğin dosyalar ve fotoğraflar ile kamera
+kareleri cevap üretmek için hiçbir servise gönderilmez.
+
+MehburAI artık API anahtarı istemez. Eski bir sürümde girdiğin Gemini anahtarı, yeni sürüm ilk açıldığında
+bilgisayarından silinir.
 
 Bu verileri silmek için uygulamayı kaldırıp `data/` klasörünü silmen yeterlidir.
 
@@ -34,16 +40,16 @@ ve gerektiği kadar veri gider:
 
 | Servis | Ne zaman | Gönderilen |
 |---|---|---|
-| Google Gemini | Çevrim içiyken sorular, eklediğin dosya/fotoğraf, "kamerama bak" gibi komutlarda kamera karesi | Sorun, ekli dosya içeriği ya da görüntü |
-| OpenAI / Anthropic | Yalnızca kendi anahtarını girip seçersen | Sorun |
-| Wikipedia, Reddit, Stack Exchange | Bilgi/ürün araması | Arama ifaden |
-| Pollinations | Ücretsiz görsel üretimi | Görsel isteğin (metin) |
+| Wikipedia, Reddit, Stack Overflow | Çevrim içiyken soru sorduğunda kaynak bulmak için; boştayken otomatik öğrenme açıksa (yalnızca Wikipedia) | Sorun ya da ondan çıkarılan arama sözcükleri; otomatik öğrenmede konu başlığı |
+| Pollinations | "Bana ... çiz" dediğinde | Çizim isteğinin İngilizce tarifi (metin) |
 | Microsoft (Edge sesleri) | Sesli yanıt seslendirilirken | Seslendirilecek yanıt metni |
-| GitHub | Güncelleme denetimi ve indirme | Sürüm sorgusu (IP adresin GitHub'a görünür) |
+| GitHub | Güncelleme denetimi; MehburAI'yi ve Gemma'nın motorunu indirme | Sürüm sorgusu / indirme isteği (IP adresin GitHub'a görünür) |
+| Hugging Face | Gemma'nın model dosyalarını indirme (kurulumda ya da Ayarlar'dan) | İndirme isteği (IP adresin Hugging Face'e görünür) |
+| Google Gemini, OpenAI, Anthropic | Yalnızca 2.7 ve daha eski sürümlerde, kendi anahtarını girdiysen | Sorun; Gemini'de ekli dosya ya da görüntü |
 | Supabase / Google | Yalnızca 2.7 ve daha eski sürümlerde hesap işlemleri | Bkz. bölüm 1 |
 
 Bu servislerin kendi gizlilik politikaları geçerlidir. Çevrim dışıyken uygulama bu servislere istek atmaz;
-yalnızca yerel hafızanı kullanır.
+yerel hafızanı ve Gemma'yı kullanır.
 
 ## 4. Geliştirici ne toplar?
 

@@ -37,10 +37,12 @@ sen sorumlusun.
 
 ## 6. Üçüncü taraf servisler
 
-Uygulama; Google Gemini, OpenAI, Anthropic, Microsoft, GitHub gibi servisleri kullanabilir.
+Uygulama; Wikipedia, Reddit, Stack Overflow, Pollinations, Microsoft, GitHub, Hugging Face gibi servisleri kullanabilir.
 Bu servislerin kendi kullanım şartları ve gizlilik politikaları geçerlidir. Bunların kesintisinden ya da
-değişikliğinden geliştirici sorumlu değildir. Kendi API anahtarlarını kullanıyorsan, onların maliyeti ve
-kotaları sana aittir.
+değişikliğinden geliştirici sorumlu değildir.
+
+Yapay zeka olarak bilgisayarında çalışan Gemma 4 kullanılır (Google, Apache-2.0 lisansı); onu çalıştıran
+motor llama.cpp'dir (MIT lisansı).
 
 ## 7. Garanti verilmez, sorumluluk sınırı
 

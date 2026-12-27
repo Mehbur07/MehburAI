@@ -83,3 +83,6 @@ dist/
 
 # Üretilen / düzenlenen görseller (kişisel, repoya girmez)
 data/generated_images/
+
+# 🧠 Gemma'nın dosyaları (~5 GB; Setup ya da Ayarlar'daki düğme indirir)
+data/gemma/

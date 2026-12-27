@@ -241,7 +241,7 @@ class MemoryEngine:
                     question TEXT NOT NULL,
                     cleaned_question TEXT NOT NULL,
                     answer TEXT NOT NULL,
-                    source TEXT DEFAULT 'gemini',
+                    source TEXT DEFAULT 'gemma',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     access_count INTEGER DEFAULT 0,
@@ -262,7 +262,7 @@ class MemoryEngine:
                     role TEXT NOT NULL,          -- 'user' veya 'mehbur'
                     message TEXT NOT NULL,
                     is_online INTEGER NOT NULL,  -- 1=online, 0=offline
-                    source TEXT DEFAULT NULL,    -- 'memory' veya 'gemini'
+                    source TEXT DEFAULT NULL,    -- 'memory' veya 'gemma'
                     conversation_id INTEGER DEFAULT NULL,
                     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
@@ -295,7 +295,7 @@ class MemoryEngine:
             if "lang" not in kb_cols:
                 cursor.execute("ALTER TABLE knowledge_base ADD COLUMN lang TEXT NOT NULL DEFAULT 'tr'")
             if "translated" not in kb_cols:
-                # Eski kayıtlar 'çevrildi' sayılır (yüzlerce kaydı birden Gemini'ye göndermemek için);
+                # Eski kayıtlar 'çevrildi' sayılır (yüzlerce kaydı birden Gemma'ya çevirtmemek için);
                 # bundan sonraki her kayıt 0 ile girer ve arka planda çevrilir.
                 cursor.execute("ALTER TABLE knowledge_base ADD COLUMN translated INTEGER NOT NULL DEFAULT 1")
 
@@ -314,7 +314,7 @@ class MemoryEngine:
     # Bilgi Kaydetme & Öğrenme Pipeline'ı
     # ─────────────────────────────────────────
 
-    def save_knowledge(self, question: str, answer: str, source: str = "gemini",
+    def save_knowledge(self, question: str, answer: str, source: str = "gemma",
                        lang: str = "tr", translate: bool = True) -> Tuple[int, bool]:
         """
         Soru ve cevabı hafızaya kaydeder (`lang`: kaydedildiği dil). `translate` ise kayıt
@@ -739,7 +739,7 @@ if __name__ == "__main__":
     print("\n[1] Örnek bilgiler hafızaya yükleniyor...")
     sample_data = [
         ("Türkiye'nin başkenti neresidir?", "Türkiye Cumhuriyeti'nin başkenti Ankara'dır. 13 Ekim 1923'te başkent ilan edilmiştir.", "wikipedia"),
-        ("Python programlama dili nedir?", "Python; Guido van Rossum tarafından geliştirilen, okunabilirliği yüksek, nesne yönelimli, genel amaçlı bir programlama dilidir.", "gemini"),
+        ("Python programlama dili nedir?", "Python; Guido van Rossum tarafından geliştirilen, okunabilirliği yüksek, nesne yönelimli, genel amaçlı bir programlama dilidir.", "gemma"),
         ("Güneş sistemindeki en büyük gezegen hangisidir?", "Güneş sistemimizdeki en büyük gezegen Jüpiter'dir.", "nasa"),
     ]
 

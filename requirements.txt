@@ -5,7 +5,7 @@
 customtkinter>=5.2.0
 Pillow>=10.0.0
 
-# HTTP istekleri — Gemini REST API + Wikipedia
+# HTTP istekleri — Gemma'nın yerel motoru + Wikipedia / Reddit
 requests>=2.31.0
 
 # 👁️ Kamera ile görsel anlama — web kameradan fotoğraf yakalama
@@ -30,6 +30,5 @@ edge-tts>=7.3.0
 numpy>=1.24.0
 
 # ─────────────────────────────────────────────
-# NOT: Eski `google-generativeai` paketi Google tarafından kullanımdan
-# kaldırıldı ve MehburAI artık Gemini / OpenAI / Anthropic'e doğrudan REST
-# üzerinden bağlanıyor. Ekstra bir SDK gerekmiyor.
+# NOT: Yapay zeka (Gemma) bir Python paketi değildir. Motoru ve model dosyaları
+# kurulumda ya da Ayarlar'dan `data/gemma/` klasörüne iner (bkz. gemma_files.py).

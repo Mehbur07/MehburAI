@@ -10,7 +10,7 @@ Neon Cyan & Derin Siyah temalı CustomTkinter masaüstü arayüzü.
   • Çoklu Sekme Mimarisi:
       1. 💬 Sohbet (Chat & Zeka)
       2. 🧠 Hafıza Yönetimi (Öğrenilen Bilgiler & Arama)
-      3. ⚙️ Ayarlar (Gemini API Anahtarı & Bağlantı Testi)
+      3. ⚙️ Ayarlar (Gemma, görünüm, dil, ses…)
   • Donmayan Asenkron Thread Mimarisi (Sorular arka planda yanıtlanır)
   • Mesaj balonları, kaynak rozetleri ve dinamik sayaçlar
 """
@@ -37,8 +37,8 @@ from typing import Optional
 
 import customtkinter as ctk
 
+import gemma_files
 from ai_engine import AIEngine, VisionAssistant
-from ai_providers import PROVIDER_NAMES, detect_provider
 from auto_learner import IdleLearner
 from config import (
     AI_MODELS,
@@ -53,11 +53,10 @@ from config import (
     THEME_DEFAULT_ACCENT,
     THEME_DEFAULT_BG,
     apply_theme,
-    clear_retired_login,
+    clear_retired_settings,
     Theme,
     derive_theme_colors,
     ensure_app_icon,
-    get_api_key,
     get_last_seen_version,
     get_learn_config,
     get_logo_path,
@@ -75,8 +74,6 @@ from config import (
     update_sidebar_config,
     update_theme_config,
     load_config,
-    remove_api_key,
-    set_api_key,
     SUPPORTED_LANGUAGES,
     update_voice_config,
 )
@@ -114,16 +111,6 @@ _CTK_COLOR_OPTIONS = (
 )
 _TK_COLOR_OPTIONS = ("bg", "fg", "highlightbackground", "highlightcolor", "insertbackground",
                      "selectbackground")
-
-
-def _api_key_status_text(key: str) -> str:
-    """'✅ API Anahtarı Kayıtlı' — biçim tanınıyorsa (Google/OpenAI/Anthropic) şirket adını da ekler.
-    Bilinmeyen biçimde şirket adı eklenmez (çeviride yalnızca şablon çevrilir, marka adları
-    değil — 'bilinmeyen' gibi bir Türkçe kelimenin diğer dillerde sızmasını da önler)."""
-    provider = detect_provider(key)
-    if provider == "unknown":
-        return i18n.t("✅ API Anahtarı Kayıtlı")
-    return i18n.t("✅ API Anahtarı Kayıtlı ({} biçiminde)").format(PROVIDER_NAMES[provider])
 
 
 def recolor_widgets(root, remap: dict) -> int:
@@ -200,8 +187,8 @@ class MehburApp(ctk.CTk):
         self.configure(fg_color=Theme.BG_DARK)
         self._apply_window_icon()
 
-        # Eski sürümden kalan oturum anahtarları artık hiçbir işe yaramıyor
-        clear_retired_login()
+        # Eski sürümden kalan oturum ve API anahtarları artık hiçbir işe yaramıyor
+        clear_retired_settings()
 
         # Çekirdek Servisler
         self.memory = MemoryEngine()
@@ -735,25 +722,8 @@ class MehburApp(ctk.CTk):
             self._reload_settings_view()
 
     def _reload_settings_view(self):
-        """Ayarlar sekmesine geçildiğinde kayıtlı anahtarı ve durumu yeniler."""
-        current_key = get_api_key() or ""
-        if hasattr(self, "api_key_entry") and self.api_key_entry:
-            self.api_key_entry.delete(0, "end")
-            if current_key:
-                self.api_key_entry.insert(0, current_key)
-        if hasattr(self, "api_status_lbl") and self.api_status_lbl:
-            if current_key:
-                self.api_status_lbl.configure(
-                    text=_api_key_status_text(current_key),
-                    text_color=Theme.STATUS_ONLINE
-                )
-            else:
-                self.api_status_lbl.configure(
-                    text="⚠️ API Anahtarı Henüz Girilmedi",
-                    text_color=Theme.STATUS_WARNING
-                )
-        if hasattr(self, "sec_status"):
-            self._refresh_security_status()
+        """Ayarlar sekmesine geçildiğinde Gemma'nın durumunu yeniler."""
+        self._refresh_gemma_card()
 
     # ─────────────────────────────────────────
     # SEKME 1: SOHBET PANELİ (CHAT PANEL)
@@ -1230,12 +1200,11 @@ class MehburApp(ctk.CTk):
         self.after(60, lambda: self.chat_history_box._parent_canvas.yview_moveto(1.0))
 
     # ─────────────────────────────────────────
-    # ➕ Dosya Ekleme — bir metin dosyasını (içeriği hakkında soru sor) veya bir
-    #    fotoğrafı (🎨 "bunu daha kaliteli yap" gibi düzenleme istekleri için) katar
+    # ➕ Dosya Ekleme — bir metin dosyasını veya fotoğrafı sohbete katar (içeriği hakkında soru sor)
     # ─────────────────────────────────────────
 
     _ATTACH_MAX_BYTES = 5 * 1024 * 1024      # 5 MB üstü dosya kabul edilmez
-    _ATTACH_MAX_CHARS = 40_000               # Gemini'ye gönderilen metin içeriği bu kadarla sınırlı
+    _ATTACH_MAX_CHARS = 40_000               # Gemma'ya gösterilen metin içeriği bu kadarla sınırlı
     _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 
     @staticmethod
@@ -1294,7 +1263,7 @@ class MehburApp(ctk.CTk):
         self.attached_file_kind = kind
         name = os.path.basename(path)
         size = self._human_file_size(os.path.getsize(path))
-        hint = "bir soru sor" if kind == "text" else "\"bunu daha kaliteli yap\" gibi bir istek yaz"
+        hint = "bir soru sor" if kind == "text" else "\"bunda ne var?\" gibi bir soru sor"
         icon = "📎" if kind == "text" else "🖼️"
         self.attachment_lbl.configure(
             text=f"{icon} {name} ({size}) — {hint}, göndermeden önce kaldırmak için tıkla ✕"
@@ -1313,10 +1282,10 @@ class MehburApp(ctk.CTk):
         """Uygulama açılışında karşılama mesajını ekler."""
         welcome_text = (
             "Merhaba! Ben **MehburAI** 🤖⚡\n\n"
-            "• **Çevrim İçi İken:** Güvenilir kaynakları ve Gemini yapay zekasını kullanarak "
+            "• **Çevrim İçi İken:** Güvenilir kaynakları ve bilgisayarının içinde çalışan Gemma yapay zekasını kullanarak "
             "sorularınızı yanıtlar ve cevabı otomatik olarak yerel hafızama kaydederim.\n"
-            "• **Çevrim Dışı İken:** İnternetiniz olmasa bile daha önce öğrendiğim bilgileri "
-            "semantik arama ile hatırlar ve size sunarım!"
+            "• **Çevrim Dışı İken:** İnternetiniz olmasa bile öğrendiğim bilgileri hatırlar, "
+            "bilmediklerimi Gemma'ya sorarım!"
         )
         self._add_message_bubble(
             role="mehbur",
@@ -1421,7 +1390,7 @@ class MehburApp(ctk.CTk):
             self._refresh_conversation_list()   # ruh hali ikonu değişmiş olabilir
             self._set_processing(False)
 
-        # Mesajı harf harf yazma animasyonuyla ekle (🎨 üretilen/düzenlenen görsel varsa altına eklenir)
+        # Mesajı harf harf yazma animasyonuyla ekle (🎨 çizilen görsel varsa altına eklenir)
         self._add_message_bubble(
             role="mehbur",
             message=answer,
@@ -1458,7 +1427,7 @@ class MehburApp(ctk.CTk):
         """Sohbet alanına şık bir mesaj kutucuğu ekler.
 
         MehburAI mesajları `animate=True` iken harf harf yazılır; yazım bitince
-        `on_done` çağrılır. `image_path` verilirse (🎨 üretilen/düzenlenen görsel)
+        `on_done` çağrılır. `image_path` verilirse (🎨 çizilen görsel)
         balonun içine küçük bir önizleme olarak eklenir.
         """
         bubble_container = ctk.CTkFrame(self.chat_history_box, fg_color="transparent")
@@ -1595,7 +1564,7 @@ class MehburApp(ctk.CTk):
         self.after(50, lambda: self.chat_history_box._parent_canvas.yview_moveto(1.0))
 
     def _attach_image_preview(self, bubble, image_path: str):
-        """🎨 Üretilen/düzenlenen bir görseli mesaj balonunun içine küçük önizleme olarak ekler."""
+        """🎨 Çizilen bir görseli mesaj balonunun içine küçük önizleme olarak ekler."""
         try:
             from PIL import Image
             img = Image.open(image_path)
@@ -1943,7 +1912,7 @@ class MehburApp(ctk.CTk):
     # ─────────────────────────────────────────
 
     def _build_settings_panel(self):
-        """Gemini API anahtarı ve uygulama ayarları paneli."""
+        """Gemma ve uygulama ayarları paneli."""
         self.panel_settings.grid_columnconfigure(0, weight=1)
         self.panel_settings.grid_rowconfigure(0, weight=1)
 
@@ -1954,123 +1923,8 @@ class MehburApp(ctk.CTk):
         self.settings_scroll.grid(row=0, column=0, sticky="nsew")
         self.settings_scroll.grid_columnconfigure(0, weight=1)
 
-        # 1. API Anahtarı Kartı
-        api_card = ctk.CTkFrame(
-            self.settings_scroll,
-            fg_color=Theme.BG_CARD,
-            corner_radius=12,
-            border_width=1,
-            border_color=Theme.CYAN_DARK,
-        )
-        api_card.pack(fill="x", padx=0, pady=(0, 12))
-
-        api_title = ctk.CTkLabel(
-            api_card,
-            text="🔑 Yapay Zeka API Anahtarı",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=16, weight="bold"),
-            text_color=Theme.CYAN_PRIMARY,
-        )
-        api_title.pack(anchor="w", padx=16, pady=(16, 4))
-
-        api_desc = ctk.CTkLabel(
-            api_card,
-            text=(
-                "Bu kutu evrenseldir: Google Gemini, OpenAI ya da Anthropic (Claude) anahtarlarından "
-                "hangisini yapıştırırsan yapıştır — 'Test Et' hangi şirkete ait olduğunu anlayıp söyler, "
-                "sohbet o sağlayıcıyla çalışır.\n"
-                "Ücretsiz Google anahtarı: https://aistudio.google.com/apikey\n"
-                "Not: Tüm-web arama (Pro), görsel oluşturma/düzenleme ve kamera/görsel anlama yalnızca "
-                "GERÇEK bir Google Gemini anahtarıyla çalışır — diğer şirketlerin karşılığı yoktur.\n"
-                "(API anahtarı olmadan yalnızca Wikipedia özetleri ve kayıtlı hafıza çalışır.)"
-            ),
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-            text_color=Theme.TEXT_SECONDARY,
-            justify="left",
-            wraplength=760,
-        )
-        api_desc.pack(anchor="w", padx=16, pady=(0, 12))
-
-        # Giriş & Buton Satırı
-        api_input_row = ctk.CTkFrame(api_card, fg_color="transparent")
-        api_input_row.pack(fill="x", padx=16, pady=(0, 14))
-        api_input_row.grid_columnconfigure(0, weight=1)
-
-        current_key = get_api_key() or ""
-        self.api_key_entry = ctk.CTkEntry(
-            api_input_row,
-            placeholder_text="Google / OpenAI / Anthropic API anahtarınızı yapıştırın",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-            fg_color=Theme.BG_INPUT,
-            border_color=Theme.CYAN_DARK,
-            show="•",
-            height=40,
-            corner_radius=8,
-        )
-        self.api_key_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
-        if current_key:
-            self.api_key_entry.insert(0, current_key)
-
-        btn_save_key = ctk.CTkButton(
-            api_input_row,
-            text="💾 Kaydet",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=Theme.CYAN_PRIMARY,
-            text_color=Theme.BG_DARKEST,
-            hover_color=Theme.CYAN_GLOW,
-            width=90,
-            height=40,
-            command=self._save_api_key,
-        )
-        btn_save_key.grid(row=0, column=1, padx=(0, 6))
-
-        btn_del_key = ctk.CTkButton(
-            api_input_row,
-            text="✕ Sil",
-            font=ctk.CTkFont(size=12),
-            fg_color=Theme.BG_CARD_HOVER,
-            hover_color="#44111E",
-            text_color="#FF8888",
-            width=70,
-            height=40,
-            command=self._remove_api_key,
-        )
-        btn_del_key.grid(row=0, column=2)
-
-        # Durum Geri Bildirim Etiketi
-        self.api_status_lbl = ctk.CTkLabel(
-            api_card,
-            text=(_api_key_status_text(current_key) if current_key else "⚠️ API Anahtarı Henüz Girilmedi"),
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12, weight="bold"),
-            text_color=Theme.STATUS_ONLINE if current_key else Theme.STATUS_WARNING,
-        )
-        self.api_status_lbl.pack(anchor="w", padx=16, pady=(0, 8))
-
-        # 🧪 API Testi — girilen (kaydedilmemiş olsa bile) anahtarı Google'a karşı sınar
-        test_row = ctk.CTkFrame(api_card, fg_color="transparent")
-        test_row.pack(fill="x", padx=16, pady=(0, 14))
-        self.api_test_btn = ctk.CTkButton(
-            test_row,
-            text="🧪 API'yi Test Et",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            fg_color=Theme.BG_CARD_HOVER,
-            hover_color=Theme.CYAN_DARK,
-            text_color=Theme.CYAN_PRIMARY,
-            border_width=1,
-            border_color=Theme.CYAN_DARK,
-            width=140,
-            height=34,
-            command=self._test_api_key,
-        )
-        self.api_test_btn.pack(side="left")
-        self.api_test_lbl = ctk.CTkLabel(
-            test_row,
-            text="Anahtarın hangi şirkete ait olduğunu anlayıp çalışıp çalışmadığını kısa bir istekle dener.",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
-            text_color=Theme.TEXT_SECONDARY,
-            justify="left",
-            wraplength=560,
-        )
-        self.api_test_lbl.pack(side="left", padx=12)
+        # 1. 🧠 Gemma Kartı
+        self._build_gemma_card(self.settings_scroll)
 
         # 2. 🖥️ Arka Planda Çalışma Kartı
         self._build_background_card(self.settings_scroll)
@@ -2141,8 +1995,9 @@ class MehburApp(ctk.CTk):
 
         about_text = (
             "MehburAI; internet bağlantısına göre otomatik uyum sağlayan hibrit bir yapay zeka sistemidir.\n"
-            "• Çevrim İçi: Google Gemini + Türkçe Wikipedia Arama Motoru\n"
-            "• Çevrim Dışı: SQLite + Türkçe Morfolojik Semantik Vektör Eşleşmesi\n"
+            "• Yapay zeka: bilgisayarının içinde çalışan Gemma (Google'ın açık modeli)\n"
+            "• Çevrim İçi: Wikipedia, Reddit ve Stack Overflow'dan araştırma\n"
+            "• Çevrim Dışı: Kayıtlı hafıza + Gemma'nın kendi bilgisi\n"
             "• Tema: Neon Cyan & Siyah Cyberpunk Tasarımı"
         )
         about_lbl = ctk.CTkLabel(
@@ -2153,6 +2008,99 @@ class MehburApp(ctk.CTk):
             justify="left",
         )
         about_lbl.pack(anchor="w", padx=16, pady=(0, 14))
+
+    # ─────────────────────────────────────────
+    # 🧠 GEMMA KARTI
+    # ─────────────────────────────────────────
+
+    def _build_gemma_card(self, parent):
+        """Gemma'nın durumu; dosyaları eksikse indirme düğmesi ve ilerleme çubuğu."""
+        self._gemma_stop: Optional[threading.Event] = None      # indirme sürüyorsa durdurma bayrağı
+
+        card = ctk.CTkFrame(parent, fg_color=Theme.BG_CARD, corner_radius=12,
+                            border_width=1, border_color=Theme.CYAN_DARK)
+        card.pack(fill="x", padx=0, pady=(0, 12))
+        ctk.CTkLabel(card, text="🧠 Yapay Zeka (Gemma)",
+                     font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=16, weight="bold"),
+                     text_color=Theme.CYAN_PRIMARY).pack(anchor="w", padx=16, pady=(16, 4))
+        ctk.CTkLabel(card, text="Gemma, Google'ın ücretsiz yapay zekasıdır ve bu bilgisayarın içinde çalışır. "
+                                "API anahtarı gerekmez; eklediğin dosya ve fotoğraflar bilgisayarından dışarı "
+                                "çıkmaz. İnternet açıkken soruların, kaynak bulmak için Wikipedia, Reddit ve "
+                                "Stack Overflow'da aranır. 10 dakika soru sormazsan Gemma kapanıp ekran kartını boşaltır.",
+                     font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12),
+                     text_color=Theme.TEXT_SECONDARY, justify="left",
+                     wraplength=700).pack(anchor="w", padx=16, pady=(0, 10))
+
+        self.gemma_status_lbl = ctk.CTkLabel(
+            card, text="", font=ctk.CTkFont(family=Theme.FONT_FAMILY, size=12, weight="bold"),
+            justify="left", wraplength=700)
+        self.gemma_status_lbl.pack(anchor="w", padx=16, pady=(0, 14))
+        self.gemma_bar = ctk.CTkProgressBar(card, progress_color=Theme.CYAN_PRIMARY,
+                                            fg_color=Theme.BG_INPUT, height=10)
+        self.gemma_btn = ctk.CTkButton(
+            card, text="", font=ctk.CTkFont(size=12, weight="bold"), fg_color=Theme.CYAN_PRIMARY,
+            text_color=Theme.BG_DARKEST, hover_color=Theme.CYAN_GLOW, width=180, height=36,
+            command=self._on_gemma_button)
+        self._refresh_gemma_card()
+
+    def _refresh_gemma_card(self):
+        """Kartı duruma göre çizer (indirme sürüyorsa dokunmaz: onu ilerleme günceller)."""
+        if self._gemma_stop is not None:
+            return
+        self.gemma_bar.pack_forget()
+        folder = self.ai.gemma.server.folder
+        model = gemma_files.installed_model(folder)
+        if model:
+            self.gemma_btn.pack_forget()
+            self.gemma_status_lbl.configure(
+                text=("✅ Gemma hazır (büyük model)" if model == "e4b" else "✅ Gemma hazır (küçük model)"),
+                text_color=Theme.STATUS_ONLINE)
+            return
+        size = gemma_files.remaining_bytes(folder, gemma_files.choose_model(*gemma_files.detect_hardware()))
+        self.gemma_status_lbl.configure(
+            text=f"⚠️ Gemma'nın dosyaları eksik: {size / 1e9:.1f} GB inecek.", text_color=Theme.STATUS_WARNING)
+        self.gemma_btn.configure(text="⬇️ Gemma'yı İndir")
+        self.gemma_btn.pack(anchor="w", padx=16, pady=(0, 16))
+
+    def _on_gemma_button(self):
+        """Düğme: indirme sürüyorsa duraklatır, sürmüyorsa (kaldığı yerden) başlatır."""
+        if self._gemma_stop is not None:
+            self._gemma_stop.set()
+            return
+        stop = self._gemma_stop = threading.Event()
+        folder = self.ai.gemma.server.folder
+        self.gemma_btn.configure(text="⏸ Duraklat")
+        self.gemma_bar.set(0)
+        self.gemma_bar.pack(fill="x", padx=16, pady=(0, 12), before=self.gemma_btn)
+        last = [0.0]
+
+        def show(text):
+            self._ui_call(lambda: self.gemma_status_lbl.configure(text=text, text_color=Theme.TEXT_SECONDARY))
+
+        def progress(done, total):
+            if time.monotonic() - last[0] < 0.3 and done < total:
+                return
+            last[0] = time.monotonic()
+            show(f"⬇️ Gemma indiriliyor… {done / 1e9:.2f} / {total / 1e9:.2f} GB")
+            self._ui_call(lambda: self.gemma_bar.set(done / total))
+
+        def work():
+            error = None
+            try:
+                model = gemma_files.choose_model(*gemma_files.detect_hardware())
+                gemma_files.install(folder, model, show, progress, stop)
+            except gemma_files.Stopped:
+                pass
+            except Exception as e:                  # disk dolu, internet yok, bozuk dosya…
+                error = str(e)
+            self._ui_call(lambda: self._gemma_download_ended(error))
+        threading.Thread(target=work, daemon=True, name="MehburAI-GemmaDownload").start()
+
+    def _gemma_download_ended(self, error: Optional[str]):
+        self._gemma_stop = None
+        self._refresh_gemma_card()
+        if error:
+            self.gemma_status_lbl.configure(text=f"❌ {i18n.t(error)}", text_color=Theme.STATUS_OFFLINE)
 
     # ─────────────────────────────────────────
     # 🎨 GÖRÜNÜM (RENK AYARI) KARTI
@@ -2358,8 +2306,8 @@ class MehburApp(ctk.CTk):
     # ─────────────────────────────────────────
 
     def _build_language_card(self, parent):
-        """MehburAI'nin yanıt dilini seçme: artık Wikipedia dışı kaynaklar da (Google
-        Arama) kullanıldığı için kaynak dili farklı olsa bile yanıt hep bu dile çevrilir."""
+        """MehburAI'nin yanıt dilini seçme: kaynağın dili farklı olsa bile yanıt hep
+        bu dile çevrilir."""
         card = ctk.CTkFrame(parent, fg_color=Theme.BG_CARD, corner_radius=12,
                             border_width=1, border_color=Theme.CYAN_DARK)
         card.pack(fill="x", padx=0, pady=(0, 12))
@@ -2893,58 +2841,6 @@ class MehburApp(ctk.CTk):
         if not want and self.jarvis is not None:
             self.jarvis.hide()
 
-    def _save_api_key(self):
-        """API anahtarını kaydeder; biçiminden anlaşılan şirketi de belirtir."""
-        key = self.api_key_entry.get().strip()
-        if key:
-            set_api_key(key)
-            provider = PROVIDER_NAMES.get(detect_provider(key), "bilinmeyen")
-            suffix = f" ({provider} biçiminde)" if provider != "bilinmeyen" else ""
-            self.api_status_lbl.configure(
-                text=f"✅ API Anahtarı Kaydedildi!{suffix}",
-                text_color=Theme.STATUS_ONLINE
-            )
-        else:
-            self.api_status_lbl.configure(
-                text="⚠️ Lütfen geçerli bir anahtar girin!",
-                text_color=Theme.STATUS_WARNING
-            )
-
-    def _remove_api_key(self):
-        """API anahtarını siler."""
-        remove_api_key()
-        self.api_key_entry.delete(0, "end")
-        self.api_status_lbl.configure(
-            text="⚠️ API Anahtarı Silindi",
-            text_color=Theme.STATUS_WARNING
-        )
-
-    def _test_api_key(self):
-        """'API'yi Test Et' — kutudaki anahtarı (boşsa kayıtlıyı) arka planda sınar."""
-        key = self.api_key_entry.get().strip() or (get_api_key() or "")
-        if not key:
-            self.api_test_lbl.configure(text="⚠️ Önce bir API anahtarı gir.", text_color=Theme.STATUS_WARNING)
-            return
-        self.api_test_btn.configure(state="disabled", text="⏳ Test ediliyor...")
-        self.api_test_lbl.configure(text="Bağlanılıyor...", text_color=Theme.TEXT_SECONDARY)
-
-        def work():
-            try:
-                ok, msg = self.ai.gemini.test_key(key)
-            except Exception as e:
-                ok, msg = False, f"Test sırasında hata: {type(e).__name__}"
-            self._ui_call(lambda: self._show_api_test_result(ok, msg))
-        threading.Thread(target=work, daemon=True, name="MehburAI-ApiTest").start()
-
-    def _show_api_test_result(self, ok: bool, msg: str):
-        if not self.api_test_btn.winfo_exists():
-            return
-        self.api_test_btn.configure(state="normal", text="🧪 API'yi Test Et")
-        self.api_test_lbl.configure(
-            text=("✅ " if ok else "❌ ") + msg,
-            text_color=Theme.STATUS_ONLINE if ok else Theme.STATUS_OFFLINE,
-        )
-
     def _manual_network_check(self):
         """'Bağlantıyı Şimdi Test Et' — Cloudflare/Google hedeflerini arka planda dener, sonucu gösterir."""
         self.net_test_btn.configure(state="disabled", text="⏳ Test ediliyor...")
@@ -3111,6 +3007,9 @@ class MehburApp(ctk.CTk):
         """Uygulamayı tamamen kapatır (tepsi dahil)."""
         self._quitting = True
         self.network.stop()
+        if self._gemma_stop is not None:
+            self._gemma_stop.set()          # yarım dosya saklanır, sonra kaldığı yerden devam eder
+        self.ai.gemma.stop()
         try:
             self.learner.stop()
         except Exception:
